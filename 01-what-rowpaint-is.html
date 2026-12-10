@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src  'self'; img-src 'self' file:; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>What rowpaint is &ndash; rowpaint Manual</title>
+<link rel="icon" href="tuatara.png">
+<link rel="stylesheet" href="manual.css">
+<script src="manual.js" defer></script>
+</head>
+<body>
+<div class="site">
+<nav class="toc" id="contents" aria-label="Contents">
+<strong>rowpaint Manual</strong>
+<small>for Tuatara 0.90.60 and later</small>
+<p class="tools"><a href="all.html">All on one page</a>
+<button type="button" class="theme" hidden>Dark</button></p>
+<input type="search" placeholder="Search the manual" aria-label="Search the manual">
+<ol class="chapters"><li id="nav-index"><a href="index.html">0 Contents</a></li><li id="nav-01-what-rowpaint-is" class="here"><a class="here" href="01-what-rowpaint-is.html">1 What rowpaint is</a><ol><li><a href="01-what-rowpaint-is.html#keys">1.1 Keys</a></li></ol></li><li id="nav-02-painting-lines"><a href="02-painting-lines.html">2 Painting lines</a><ol><li><a href="02-painting-lines.html#painting">2.1 Painting</a></li><li><a href="02-painting-lines.html#colours-that-are-hard-to-read">2.2 Colours that are hard to read</a></li><li><a href="02-painting-lines.html#only-the-lines-you-can-see">2.3 Only the lines you can see</a></li><li><a href="02-painting-lines.html#clearing-and-listing">2.4 Clearing and listing</a></li><li><a href="02-painting-lines.html#when-nothing-is-painted-yet">2.5 When nothing is painted yet</a></li></ol></li><li id="nav-03-where-the-colours-are-kept"><a href="03-where-the-colours-are-kept.html">3 Where the colours are kept</a><ol><li><a href="03-where-the-colours-are-kept.html#the-state-directory">3.1 The state directory</a></li><li><a href="03-where-the-colours-are-kept.html#a-file-of-colours-beside-the-file">3.2 A file of colours beside the file</a></li><li><a href="03-where-the-colours-are-kept.html#copying-out-and-reading-back">3.3 Copying out and reading back</a></li><li><a href="03-where-the-colours-are-kept.html#the-files-format">3.4 The file's format</a></li></ol></li><li id="nav-04-numbered-pairs-and-the-manager"><a href="04-numbered-pairs-and-the-manager.html">4 Numbered pairs and the manager</a><ol><li><a href="04-numbered-pairs-and-the-manager.html#painting-with-a-numbered-pair">4.1 Painting with a numbered pair</a></li><li><a href="04-numbered-pairs-and-the-manager.html#pairs-of-your-own">4.2 Pairs of your own</a></li><li><a href="04-numbered-pairs-and-the-manager.html#a-files-own-pairs">4.3 A file's own pairs</a></li><li><a href="04-numbered-pairs-and-the-manager.html#the-manager">4.4 The manager</a></li></ol></li><li id="nav-05-every-command-and-setting"><a href="05-every-command-and-setting.html">5 Every command and setting</a><ol><li><a href="05-every-command-and-setting.html#every-command">5.1 Every command</a></li><li><a href="05-every-command-and-setting.html#every-setting">5.2 Every setting</a></li></ol></li></ol>
+</nav>
+<main>
+<article>
+<div class="node"><span>Next: <a href="02-painting-lines.html">Painting lines</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+<h1 id="what-rowpaint-is">What rowpaint is</h1>
+<p class="lead">The package that paints the lines of a file in colours of your own, as a
+reader marks a page.</p>
+<p>You give a line a text colour, a ground, or both, written as <code>#RRGGBB</code>. The
+colours stay with the file: open it again tomorrow, or open a copy of it
+anywhere, and the same lines are painted. Change the file in any way and its
+colours are gone, for it is no longer the file you painted.</p>
+<p>rowpaint works in any buffer that visits a file: a log, a CSV, plain text,
+source code. It never changes the file, and painting writes nothing beside
+it. Nothing is ever written in a directory set as evidence
+(<code>*evidence-directories*</code>), so such a directory stays exactly as it was.</p>
+<h2 id="keys"><span class="num">1.1</span> Keys</h2>
+<p>Every command is under <kbd>C-c P</kbd>, in every mode of a file's text:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Key</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><kbd>C-c P p</kbd></td><td>Paint the lines selected, or this line</td></tr>
+<tr><td><kbd>C-c P 1</kbd> to <kbd>9</kbd></td><td>Paint them with a numbered pair of colours</td></tr>
+<tr><td><kbd>C-c P c</kbd></td><td>Clear the lines selected, or this line</td></tr>
+<tr><td><kbd>C-c P C</kbd></td><td>Take the colours off every line</td></tr>
+<tr><td><kbd>C-c P l</kbd></td><td>List the painted lines, go to one</td></tr>
+<tr><td><kbd>C-c P m</kbd></td><td>The manager: pairs, and every file with colours</td></tr>
+<tr><td><kbd>C-c P e</kbd></td><td>Copy the colours out to a file</td></tr>
+<tr><td><kbd>C-c P i</kbd></td><td>Read colours back from a file</td></tr>
+</tbody></table></div>
+<div class="node end"><span>Next: <a href="02-painting-lines.html">Painting lines</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+</article>
+</main>
+</div>
+</body>
+</html>

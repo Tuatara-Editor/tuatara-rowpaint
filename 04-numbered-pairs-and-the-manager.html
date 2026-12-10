@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src  'self'; img-src 'self' file:; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Numbered pairs and the manager &ndash; rowpaint Manual</title>
+<link rel="icon" href="tuatara.png">
+<link rel="stylesheet" href="manual.css">
+<script src="manual.js" defer></script>
+</head>
+<body>
+<div class="site">
+<nav class="toc" id="contents" aria-label="Contents">
+<strong>rowpaint Manual</strong>
+<small>for Tuatara 0.90.60 and later</small>
+<p class="tools"><a href="all.html">All on one page</a>
+<button type="button" class="theme" hidden>Dark</button></p>
+<input type="search" placeholder="Search the manual" aria-label="Search the manual">
+<ol class="chapters"><li id="nav-index"><a href="index.html">0 Contents</a></li><li id="nav-01-what-rowpaint-is"><a href="01-what-rowpaint-is.html">1 What rowpaint is</a><ol><li><a href="01-what-rowpaint-is.html#keys">1.1 Keys</a></li></ol></li><li id="nav-02-painting-lines"><a href="02-painting-lines.html">2 Painting lines</a><ol><li><a href="02-painting-lines.html#painting">2.1 Painting</a></li><li><a href="02-painting-lines.html#colours-that-are-hard-to-read">2.2 Colours that are hard to read</a></li><li><a href="02-painting-lines.html#only-the-lines-you-can-see">2.3 Only the lines you can see</a></li><li><a href="02-painting-lines.html#clearing-and-listing">2.4 Clearing and listing</a></li><li><a href="02-painting-lines.html#when-nothing-is-painted-yet">2.5 When nothing is painted yet</a></li></ol></li><li id="nav-03-where-the-colours-are-kept"><a href="03-where-the-colours-are-kept.html">3 Where the colours are kept</a><ol><li><a href="03-where-the-colours-are-kept.html#the-state-directory">3.1 The state directory</a></li><li><a href="03-where-the-colours-are-kept.html#a-file-of-colours-beside-the-file">3.2 A file of colours beside the file</a></li><li><a href="03-where-the-colours-are-kept.html#copying-out-and-reading-back">3.3 Copying out and reading back</a></li><li><a href="03-where-the-colours-are-kept.html#the-files-format">3.4 The file's format</a></li></ol></li><li id="nav-04-numbered-pairs-and-the-manager" class="here"><a class="here" href="04-numbered-pairs-and-the-manager.html">4 Numbered pairs and the manager</a><ol><li><a href="04-numbered-pairs-and-the-manager.html#painting-with-a-numbered-pair">4.1 Painting with a numbered pair</a></li><li><a href="04-numbered-pairs-and-the-manager.html#pairs-of-your-own">4.2 Pairs of your own</a></li><li><a href="04-numbered-pairs-and-the-manager.html#a-files-own-pairs">4.3 A file's own pairs</a></li><li><a href="04-numbered-pairs-and-the-manager.html#the-manager">4.4 The manager</a></li></ol></li><li id="nav-05-every-command-and-setting"><a href="05-every-command-and-setting.html">5 Every command and setting</a><ol><li><a href="05-every-command-and-setting.html#every-command">5.1 Every command</a></li><li><a href="05-every-command-and-setting.html#every-setting">5.2 Every setting</a></li></ol></li></ol>
+</nav>
+<main>
+<article>
+<div class="node"><span>Previous: <a href="03-where-the-colours-are-kept.html">Where the colours are kept</a></span><span>Next: <a href="05-every-command-and-setting.html">Every command and setting</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+<h1 id="numbered-pairs-and-the-manager">Numbered pairs and the manager</h1>
+<p class="lead">How to paint with one key, give a file pairs of its own, and look after every
+file whose colours are kept.</p>
+<h2 id="painting-with-a-numbered-pair"><span class="num">4.1</span> Painting with a numbered pair</h2>
+<p><kbd>C-c P 1</kbd> to <kbd>C-c P 9</kbd> paint the selected lines, or the line the cursor is on,
+with a pair of colours numbered 1 to 9, without asking anything. As for
+<kbd>C-c P p</kbd>, only the lines shown are painted. As standard the pairs are:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Key</th><th>Text</th><th>Ground</th><th>Looks like</th></tr>
+</thead>
+<tbody>
+<tr><td><kbd>C-c P 1</kbd></td><td>#ff0000</td><td>#000000</td><td>red on black</td></tr>
+<tr><td><kbd>C-c P 2</kbd></td><td>#000000</td><td>#ff0000</td><td>black on red</td></tr>
+<tr><td><kbd>C-c P 3</kbd></td><td>#ffff00</td><td>#000000</td><td>yellow on black</td></tr>
+<tr><td><kbd>C-c P 4</kbd></td><td>#000000</td><td>#ffd700</td><td>black on gold</td></tr>
+<tr><td><kbd>C-c P 5</kbd></td><td>#00ff00</td><td>#000000</td><td>green on black</td></tr>
+<tr><td><kbd>C-c P 6</kbd></td><td>#000000</td><td>#00e5ff</td><td>black on cyan</td></tr>
+<tr><td><kbd>C-c P 7</kbd></td><td>#ffffff</td><td>#0000cc</td><td>white on blue</td></tr>
+<tr><td><kbd>C-c P 8</kbd></td><td>#ffffff</td><td>#a000a0</td><td>white on purple</td></tr>
+<tr><td><kbd>C-c P 9</kbd></td><td>#000000</td><td>#c0c0c0</td><td>black on grey</td></tr>
+</tbody></table></div>
+<p>Each pair stands at least 3:1 apart in contrast, and each has a ground of its
+own, so it shows on a light theme and a dark one. The command is
+<code>rowpaint-paint-preset</code>; from <kbd>M-x</kbd> give it the digit as a count, as in
+<kbd>C-u 3 M-x rowpaint-paint-preset</kbd>. A digit with no pair says so and paints
+nothing.</p>
+<h2 id="pairs-of-your-own"><span class="num">4.2</span> Pairs of your own</h2>
+<p>The setting <code>*rowpaint-presets*</code> holds the pairs: a list of <code>(DIGIT TEXT
+GROUND)</code>, the digit from 1 to 9 and each colour written <code>#RRGGBB</code>, or <code>nil</code> to
+leave that colour as the line has it. In the init file:</p>
+<pre class="ex"><code class="language-lisp">(setf *rowpaint-presets* '((1 &quot;#ff0000&quot; &quot;#000000&quot;)
+                           (2 &quot;#000000&quot; &quot;#ff0000&quot;)
+                           (3 &quot;#ffffff&quot; nil)))
+</code></pre>
+<p>A digit not in the list has no pair. A setting with a mistake in it (a colour
+not written <code>#RRGGBB</code>, a digit outside 1 to 9 or given twice, a pair with no
+colour) is said when a pair would come from it, and nothing is painted with
+it.</p>
+<h2 id="a-files-own-pairs"><span class="num">4.3</span> A file's own pairs</h2>
+<p>A file can have pairs of its own, which stand in for the setting's digit by
+digit, so that a case's colour code travels with its colours. They are kept
+with its colours: in the state directory, and in a file of colours copied out
+or put beside the file. A digit the file has no pair for uses the setting's.</p>
+<h2 id="the-manager"><span class="num">4.4</span> The manager</h2>
+<p><kbd>C-c P m</kbd> opens the manager. At the top are the file's nine pairs, one row
+each: a sample painted in the pair, its text colour and ground, where the pair
+comes from (this file, the file beside it, the setting, or none) and how many
+lines of the file it paints. On a row:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Key</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><kbd>C-c t</kbd></td><td>Give the pair a text colour of this file's own</td></tr>
+<tr><td><kbd>C-c g</kbd></td><td>Give it a ground of this file's own</td></tr>
+<tr><td><kbd>C-c b</kbd></td><td>Give it both</td></tr>
+<tr><td><kbd>C-c d</kbd></td><td>Take the file's own pair away: the setting's again</td></tr>
+</tbody></table></div>
+<p>Each asks for a colour as <kbd>C-c P p</kbd> does, says when a pair is under 3:1, and
+writes to the state directory alone.</p>
+<p>Under them is a section for each file whose colours the state directory
+keeps: its name, where it was last opened, its size, its painted lines and
+when its colours last changed, with its own pairs under it. On such a line:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Key</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><kbd>RET</kbd>, <kbd>C-c o</kbd></td><td>Open the file, where it was last opened</td></tr>
+<tr><td><kbd>C-c e</kbd></td><td>Copy its colours out to a file</td></tr>
+<tr><td><kbd>C-c k</kbd></td><td>Forget its colours, after asking</td></tr>
+</tbody></table></div>
+<p>A file with no painted lines and no pairs of its own is not listed, even
+when the state directory still holds its journal.</p>
+<p>The manager stays current while it is open: painting, clearing, reading
+colours in and its own keys draw it again in place, point on the same row.
+Colours another session keeps show once <kbd>r</kbd> (or <kbd>g r</kbd>) reads the state
+directory again.</p>
+<div class="node end"><span>Previous: <a href="03-where-the-colours-are-kept.html">Where the colours are kept</a></span><span>Next: <a href="05-every-command-and-setting.html">Every command and setting</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+</article>
+</main>
+</div>
+</body>
+</html>

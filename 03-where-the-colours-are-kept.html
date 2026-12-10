@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src  'self'; img-src 'self' file:; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Where the colours are kept &ndash; rowpaint Manual</title>
+<link rel="icon" href="tuatara.png">
+<link rel="stylesheet" href="manual.css">
+<script src="manual.js" defer></script>
+</head>
+<body>
+<div class="site">
+<nav class="toc" id="contents" aria-label="Contents">
+<strong>rowpaint Manual</strong>
+<small>for Tuatara 0.90.60 and later</small>
+<p class="tools"><a href="all.html">All on one page</a>
+<button type="button" class="theme" hidden>Dark</button></p>
+<input type="search" placeholder="Search the manual" aria-label="Search the manual">
+<ol class="chapters"><li id="nav-index"><a href="index.html">0 Contents</a></li><li id="nav-01-what-rowpaint-is"><a href="01-what-rowpaint-is.html">1 What rowpaint is</a><ol><li><a href="01-what-rowpaint-is.html#keys">1.1 Keys</a></li></ol></li><li id="nav-02-painting-lines"><a href="02-painting-lines.html">2 Painting lines</a><ol><li><a href="02-painting-lines.html#painting">2.1 Painting</a></li><li><a href="02-painting-lines.html#colours-that-are-hard-to-read">2.2 Colours that are hard to read</a></li><li><a href="02-painting-lines.html#only-the-lines-you-can-see">2.3 Only the lines you can see</a></li><li><a href="02-painting-lines.html#clearing-and-listing">2.4 Clearing and listing</a></li><li><a href="02-painting-lines.html#when-nothing-is-painted-yet">2.5 When nothing is painted yet</a></li></ol></li><li id="nav-03-where-the-colours-are-kept" class="here"><a class="here" href="03-where-the-colours-are-kept.html">3 Where the colours are kept</a><ol><li><a href="03-where-the-colours-are-kept.html#the-state-directory">3.1 The state directory</a></li><li><a href="03-where-the-colours-are-kept.html#a-file-of-colours-beside-the-file">3.2 A file of colours beside the file</a></li><li><a href="03-where-the-colours-are-kept.html#copying-out-and-reading-back">3.3 Copying out and reading back</a></li><li><a href="03-where-the-colours-are-kept.html#the-files-format">3.4 The file's format</a></li></ol></li><li id="nav-04-numbered-pairs-and-the-manager"><a href="04-numbered-pairs-and-the-manager.html">4 Numbered pairs and the manager</a><ol><li><a href="04-numbered-pairs-and-the-manager.html#painting-with-a-numbered-pair">4.1 Painting with a numbered pair</a></li><li><a href="04-numbered-pairs-and-the-manager.html#pairs-of-your-own">4.2 Pairs of your own</a></li><li><a href="04-numbered-pairs-and-the-manager.html#a-files-own-pairs">4.3 A file's own pairs</a></li><li><a href="04-numbered-pairs-and-the-manager.html#the-manager">4.4 The manager</a></li></ol></li><li id="nav-05-every-command-and-setting"><a href="05-every-command-and-setting.html">5 Every command and setting</a><ol><li><a href="05-every-command-and-setting.html#every-command">5.1 Every command</a></li><li><a href="05-every-command-and-setting.html#every-setting">5.2 Every setting</a></li></ol></li></ol>
+</nav>
+<main>
+<article>
+<div class="node"><span>Previous: <a href="02-painting-lines.html">Painting lines</a></span><span>Next: <a href="04-numbered-pairs-and-the-manager.html">Numbered pairs and the manager</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+<h1 id="where-the-colours-are-kept">Where the colours are kept</h1>
+<p class="lead">Where rowpaint looks for a file's colours, where it writes them, and how to
+carry them to another machine.</p>
+<h2 id="the-state-directory"><span class="num">3.1</span> The state directory</h2>
+<p>The colours of a file are kept for you alone in Tuatara's state directory,
+under <code>rowpaint/</code>, in a file named by the SHA-256 sum of the file you painted.
+Each change is a line added to that file, so two sessions painting at once
+lose nothing of each other's. A file that grows long is written again shorter
+now and then.</p>
+<p>Painting writes there and nowhere else.</p>
+<h2 id="a-file-of-colours-beside-the-file"><span class="num">3.2</span> A file of colours beside the file</h2>
+<p>When the state directory has no colours for a file, rowpaint looks beside it
+for a file with the same name and <code>.rowpaint</code> after it: <code>system.log.rowpaint</code>
+beside <code>system.log</code>. It reads that file and never writes it. The first time you
+paint, its colours are copied into the state directory with your change, and
+from then on the state directory is where they come from.</p>
+<p>A file of colours comes from outside, so it is read as data only. Nothing in
+it is run. It may hold at most 4 MiB and 200,000 lines, it must be a plain
+file (a link to another file is never followed), and a file saved with
+carriage returns reads as well. A line that makes no sense is passed over and
+counted. A file of colours made for another version of the file is passed
+over.</p>
+<p>Nor can such a file hide a line. A pair of colours from it whose text and
+ground stand less than 3:1 apart, such as dark grey on dark grey, keeps its
+ground, and its text is drawn in your theme's text or ground colour,
+whichever reads better on it, as the terminal draws a program's unreadable
+text. The echo area says, once, where the colours came from, how many lines
+they paint and how many pairs were made readable; <kbd>C-c P l</kbd> and the manager say
+it too. Colours you paint yourself stay as you chose them, with only a
+warning when they are under 3:1.</p>
+<h2 id="copying-out-and-reading-back"><span class="num">3.3</span> Copying out and reading back</h2>
+<p><kbd>C-c P e</kbd> writes the colours into a file of their own. It asks where in the
+minibuffer each time, and offers <code>rowpaint/exports/</code> in the state directory
+first. A name already taken gets <code>(2)</code> and so on, and nothing is written over.
+You may write it beside the file, as <code>NAME.rowpaint</code>, where it is read as the
+file's colours when the state directory has none. Nothing is written in a
+directory set as evidence (<code>*evidence-directories*</code>), the place a link leads
+to included: that is refused and said.</p>
+<p><kbd>C-c P i</kbd> reads such a file back. When there is a file of colours beside the
+file it is offered first. Only a file of colours for this very file is taken:
+the sum in it must match. The lines it paints are painted, and the others keep
+their colours. Pairs under 3:1 in it are made readable, as for a file beside
+the file.</p>
+<h2 id="the-files-format"><span class="num">3.4</span> The file's format</h2>
+<p>A file of colours is plain text:</p>
+<pre class="ex"># tuatara-rowpaint 1
+# sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+# file system.log
+=	1	#ffffff	#000000
++	12	#ffffff	#aa0000
++	40	-	#00aa00
+</pre>
+<p>After the first lines, each line is <code>+</code>, a line number counted from 1, the text
+colour and the ground, apart by tabs, with <code>-</code> for a colour left alone. A line
+<code>-</code> and a number takes the colours off that line. A line <kbd>=</kbd> and a digit from
+1 to 9, then a text colour and a ground, gives the file a numbered pair of its
+own (chapter 4); <kbd>=</kbd> and the digit alone takes it away.</p>
+<div class="node end"><span>Previous: <a href="02-painting-lines.html">Painting lines</a></span><span>Next: <a href="04-numbered-pairs-and-the-manager.html">Numbered pairs and the manager</a></span><span>Up: <a href="index.html">Contents</a></span></div>
+</article>
+</main>
+</div>
+</body>
+</html>
