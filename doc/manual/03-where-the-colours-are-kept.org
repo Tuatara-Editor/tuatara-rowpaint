@@ -1,0 +1,76 @@
+#+title: Where the colours are kept
+#+language: en
+
+* Where the colours are kept
+
+Where rowpaint looks for a file's colours, where it writes them, and how to
+carry them to another machine.
+
+** The state directory
+
+The colours of a file are kept for you alone in Tuatara's state directory,
+under =rowpaint/=, in a file named by the SHA-256 sum of the file you painted.
+Each change is a line added to that file, so two sessions painting at once
+lose nothing of each other's. A file that grows long is written again shorter
+now and then.
+
+Painting writes there and nowhere else.
+
+** A file of colours beside the file
+
+When the state directory has no colours for a file, rowpaint looks beside it
+for a file with the same name and =.rowpaint= after it: =system.log.rowpaint=
+beside =system.log=. It reads that file and never writes it. The first time you
+paint, its colours are copied into the state directory with your change, and
+from then on the state directory is where they come from.
+
+A file of colours comes from outside, so it is read as data only. Nothing in
+it is run. It may hold at most 4 MiB and 200,000 lines, it must be a plain
+file (a link to another file is never followed), and a file saved with
+carriage returns reads as well. A line that makes no sense is passed over and
+counted. A file of colours made for another version of the file is passed
+over.
+
+Nor can such a file hide a line. A pair of colours from it whose text and
+ground stand less than 3:1 apart, such as dark grey on dark grey, keeps its
+ground, and its text is drawn in your theme's text or ground colour,
+whichever reads better on it, as the terminal draws a program's unreadable
+text. The echo area says, once, where the colours came from, how many lines
+they paint and how many pairs were made readable; ~C-c P l~ and the manager say
+it too. Colours you paint yourself stay as you chose them, with only a
+warning when they are under 3:1.
+
+** Copying out and reading back
+
+~C-c P e~ writes the colours into a file of their own. It asks where in the
+minibuffer each time, and offers =rowpaint/exports/= in the state directory
+first. A name already taken gets =(2)= and so on, and nothing is written over.
+You may write it beside the file, as =NAME.rowpaint=, where it is read as the
+file's colours when the state directory has none. Nothing is written in a
+directory set as evidence (=*evidence-directories*=), the place a link leads
+to included: that is refused and said.
+
+~C-c P i~ reads such a file back. When there is a file of colours beside the
+file it is offered first. Only a file of colours for this very file is taken:
+the sum in it must match. The lines it paints are painted, and the others keep
+their colours. Pairs under 3:1 in it are made readable, as for a file beside
+the file.
+
+** The file's format
+
+A file of colours is plain text:
+
+#+begin_example
+# tuatara-rowpaint 1
+# sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+# file system.log
+=	1	#ffffff	#000000
++	12	#ffffff	#aa0000
++	40	-	#00aa00
+#+end_example
+
+After the first lines, each line is =+=, a line number counted from 1, the text
+colour and the ground, apart by tabs, with =-= for a colour left alone. A line
+=-= and a number takes the colours off that line. A line ~=~ and a digit from
+1 to 9, then a text colour and a ground, gives the file a numbered pair of its
+own (chapter 4); ~=~ and the digit alone takes it away.

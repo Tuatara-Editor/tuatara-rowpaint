@@ -1,0 +1,90 @@
+#+title: Numbered pairs and the manager
+#+language: en
+
+* Numbered pairs and the manager
+
+How to paint with one key, give a file pairs of its own, and look after every
+file whose colours are kept.
+
+** Painting with a numbered pair
+
+~C-c P 1~ to ~C-c P 9~ paint the selected lines, or the line the cursor is on,
+with a pair of colours numbered 1 to 9, without asking anything. As for
+~C-c P p~, only the lines shown are painted. As standard the pairs are:
+
+| Key       | Text    | Ground  | Looks like      |
+|-----------+---------+---------+-----------------|
+| ~C-c P 1~ | #ff0000 | #000000 | red on black    |
+| ~C-c P 2~ | #000000 | #ff0000 | black on red    |
+| ~C-c P 3~ | #ffff00 | #000000 | yellow on black |
+| ~C-c P 4~ | #000000 | #ffd700 | black on gold   |
+| ~C-c P 5~ | #00ff00 | #000000 | green on black  |
+| ~C-c P 6~ | #000000 | #00e5ff | black on cyan   |
+| ~C-c P 7~ | #ffffff | #0000cc | white on blue   |
+| ~C-c P 8~ | #ffffff | #a000a0 | white on purple |
+| ~C-c P 9~ | #000000 | #c0c0c0 | black on grey   |
+
+Each pair stands at least 3:1 apart in contrast, and each has a ground of its
+own, so it shows on a light theme and a dark one. The command is
+=rowpaint-paint-preset=; from ~M-x~ give it the digit as a count, as in
+~C-u 3 M-x rowpaint-paint-preset~. A digit with no pair says so and paints
+nothing.
+
+** Pairs of your own
+
+The setting =*rowpaint-presets*= holds the pairs: a list of =(DIGIT TEXT
+GROUND)=, the digit from 1 to 9 and each colour written =#RRGGBB=, or =nil= to
+leave that colour as the line has it. In the init file:
+
+#+begin_src lisp
+(setf *rowpaint-presets* '((1 "#ff0000" "#000000")
+                           (2 "#000000" "#ff0000")
+                           (3 "#ffffff" nil)))
+#+end_src
+
+A digit not in the list has no pair. A setting with a mistake in it (a colour
+not written =#RRGGBB=, a digit outside 1 to 9 or given twice, a pair with no
+colour) is said when a pair would come from it, and nothing is painted with
+it.
+
+** A file's own pairs
+
+A file can have pairs of its own, which stand in for the setting's digit by
+digit, so that a case's colour code travels with its colours. They are kept
+with its colours: in the state directory, and in a file of colours copied out
+or put beside the file. A digit the file has no pair for uses the setting's.
+
+** The manager
+
+~C-c P m~ opens the manager. At the top are the file's nine pairs, one row
+each: a sample painted in the pair, its text colour and ground, where the pair
+comes from (this file, the file beside it, the setting, or none) and how many
+lines of the file it paints. On a row:
+
+| Key     | What it does                                       |
+|---------+----------------------------------------------------|
+| ~C-c t~ | Give the pair a text colour of this file's own     |
+| ~C-c g~ | Give it a ground of this file's own                |
+| ~C-c b~ | Give it both                                       |
+| ~C-c d~ | Take the file's own pair away: the setting's again |
+
+Each asks for a colour as ~C-c P p~ does, says when a pair is under 3:1, and
+writes to the state directory alone.
+
+Under them is a section for each file whose colours the state directory
+keeps: its name, where it was last opened, its size, its painted lines and
+when its colours last changed, with its own pairs under it. On such a line:
+
+| Key            | What it does                              |
+|----------------+-------------------------------------------|
+| ~RET~, ~C-c o~ | Open the file, where it was last opened   |
+| ~C-c e~        | Copy its colours out to a file            |
+| ~C-c k~        | Forget its colours, after asking          |
+
+A file with no painted lines and no pairs of its own is not listed, even
+when the state directory still holds its journal.
+
+The manager stays current while it is open: painting, clearing, reading
+colours in and its own keys draw it again in place, point on the same row.
+Colours another session keeps show once ~r~ (or ~g r~) reads the state
+directory again.

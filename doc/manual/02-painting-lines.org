@@ -1,0 +1,64 @@
+#+title: Painting lines
+#+language: en
+
+* Painting lines
+
+How to paint lines, take their colours off and find them again.
+
+** Painting
+
+Put the cursor on a line, or select some lines, and press ~C-c P p~. Tuatara
+asks for the text colour and then for the ground, each as =#RRGGBB=, such as
+=#ffffff= for white or =#aa0000= for a dark red. While you type, the echo area
+says how many digits are still to come, or that what you typed is not a
+colour. Leave either answer empty to keep the colour the line has now: an
+empty text colour with a new ground repaints only the ground.
+
+The ground is carried to the edge of the window, so a painted line reads as a
+band across it. The colours stand over the colours of the file's syntax, and
+under the selection and the matches of a search, so those still show.
+
+** Colours that are hard to read
+
+When a text colour and its ground stand less than 3:1 apart in contrast, such
+as grey on grey, the echo area says so. The line is painted all the same: the
+colours are yours.
+
+** Only the lines you can see
+
+Painting and clearing act only on the lines shown. When a search filter hides
+some lines (~C-x / s~ in a log or a CSV), or a fold hides them (an Org heading
+folded, or a fold from a language server), a selection across them paints the
+lines you can see and leaves the hidden ones as they are. Select lines 5 to 20
+while a filter hides lines 10 to 12, paint them, and lines 5 to 9 and 13 to 20
+are painted. Clearing follows the same rule. In a narrowed buffer a selection
+cannot reach past the part shown, so nothing outside it is touched either.
+
+** Clearing and listing
+
+~C-c P c~ takes the colours off the selected lines, or the line the cursor is
+on. ~C-c P C~ takes them off every line of the file, after asking.
+
+~C-c P l~ lists the painted lines with their numbers, their colours and the
+start of their text. ~RET~ on one goes to that line.
+
+** When nothing is painted yet
+
+The colours of a file are found by its SHA-256 sum, so the file must be
+summed first. rowpaint does that by itself, in the background, only when the
+file may have colours: a file of colours lies beside it, colours are kept for
+a file of this path and size, or it was summed already in this session. Any
+other file is summed the first time you use a rowpaint command on it: that
+command then says to wait, and you run it again once the sum is made. The
+letter =P= is lit in the mode line while a file is summed, and a large file
+takes a moment. Until the sum is known no colours are shown.
+
+rowpaint paints only a buffer whose text is the file's own octets. A view made
+from a file (an Office document's text, a PDF's pages), the hex view, and text
+decrypted from a file show no colours, and a command there says why. When
+another program has changed the file on disk since you opened it, the colours
+are not shown either, for the text you see is no longer the file.
+
+A buffer with changes you have not saved shows no colours, because its lines
+are no longer those of the file. Save it, and the new file is summed: it has
+no colours of its own until you paint it.

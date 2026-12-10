@@ -1,0 +1,10 @@
+#+title: rowpaint manual: chapters
+
+Each chapter covers one part of rowpaint. The last chapter lists every
+command and setting, generated from the source.
+
+1. What rowpaint is
+2. Painting lines
+3. Where the colours are kept
+4. Numbered pairs and the manager
+5. Every command and setting

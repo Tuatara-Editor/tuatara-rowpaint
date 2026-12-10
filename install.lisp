@@ -1,0 +1,42 @@
+;;;; install.lisp --- The rowpaint package put in place: its painting each frame, its keys under C-c P.
+;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+;;;;
+;;;; Once loaded, the lines of a file's buffer are painted in the colours kept
+;;;; for that file, and C-c P holds the commands in every mode of a file's
+;;;; text: p paints, 1 to 9 paint with a numbered pair, c clears, C clears
+;;;; every line, l lists the painted lines, m shows the manager, e copies the
+;;;; colours out and i reads them back.
+
+(in-package #:rowpaint)
+
+(defparameter *rowpaint-keys*
+  (append '(("C-c P p" rowpaint-paint) ("C-c P c" rowpaint-clear) ("C-c P C" rowpaint-clear-all)
+            ("C-c P l" rowpaint-list) ("C-c P e" rowpaint-export) ("C-c P i" rowpaint-import)
+            ("C-c P m" rowpaint-manager))
+          (loop for digit from 1 to 9 collect (list (format nil "C-c P ~d" digit) 'rowpaint-paint-preset)))
+  "The keys of rowpaint's commands, bound in the keymap every mode of a file's
+text starts from.")
+
+(defparameter *rowpaint-manager-keys*
+  '(("C-c t" rowpaint-manager-text) ("C-c g" rowpaint-manager-ground) ("C-c b" rowpaint-manager-both)
+    ("C-c d" rowpaint-manager-drop) ("C-c o" rowpaint-manager-open) ("C-c e" rowpaint-manager-export)
+    ("C-c k" rowpaint-manager-forget))
+  "The keys of the rowpaint manager's commands, straight under C-c in its own
+mode.")
+
+(defun install-rowpaint ()
+  "Have the lines of a file's buffer painted in their colours, over the syntax
+colours and under selections and search matches, and bind the package's keys
+under C-c P in fundamental-mode's keymap, which every mode takes its keys
+from, and the list of painted lines' keys."
+  (add-highlight-function 'rowpaint-highlights :lasting)
+  (define-keys (mode-keymap 'fundamental-mode) *rowpaint-keys*)
+  (label-keys (mode-keymap 'fundamental-mode) '(("C-c P" "rowpaint")))
+  (entry-list-keys 'rowpaint-list-mode "the list of painted lines (\\[rowpaint-list])")
+  (entry-list-keys 'rowpaint-manager-mode "the rowpaint manager (\\[rowpaint-manager])" :kind :manager)
+  (define-keys (mode-keymap 'rowpaint-manager-mode) *rowpaint-manager-keys*)
+  (commands-for-mode 'rowpaint-manager-mode "the rowpaint manager (\\[rowpaint-manager])"
+                     'rowpaint-manager-text 'rowpaint-manager-ground 'rowpaint-manager-both 'rowpaint-manager-drop
+                     'rowpaint-manager-open 'rowpaint-manager-export 'rowpaint-manager-forget))
+
+(install-rowpaint)

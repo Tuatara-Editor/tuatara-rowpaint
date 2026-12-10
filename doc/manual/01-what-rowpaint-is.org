@@ -1,0 +1,32 @@
+#+title: What rowpaint is
+#+language: en
+
+* What rowpaint is
+
+The package that paints the lines of a file in colours of your own, as a
+reader marks a page.
+
+You give a line a text colour, a ground, or both, written as =#RRGGBB=. The
+colours stay with the file: open it again tomorrow, or open a copy of it
+anywhere, and the same lines are painted. Change the file in any way and its
+colours are gone, for it is no longer the file you painted.
+
+rowpaint works in any buffer that visits a file: a log, a CSV, plain text,
+source code. It never changes the file, and painting writes nothing beside
+it. Nothing is ever written in a directory set as evidence
+(=*evidence-directories*=), so such a directory stays exactly as it was.
+
+** Keys
+
+Every command is under ~C-c P~, in every mode of a file's text:
+
+| Key              | What it does                                    |
+|------------------+-------------------------------------------------|
+| ~C-c P p~        | Paint the lines selected, or this line          |
+| ~C-c P 1~ to ~9~ | Paint them with a numbered pair of colours      |
+| ~C-c P c~        | Clear the lines selected, or this line          |
+| ~C-c P C~        | Take the colours off every line                 |
+| ~C-c P l~        | List the painted lines, go to one               |
+| ~C-c P m~        | The manager: pairs, and every file with colours |
+| ~C-c P e~        | Copy the colours out to a file                  |
+| ~C-c P i~        | Read colours back from a file                   |
