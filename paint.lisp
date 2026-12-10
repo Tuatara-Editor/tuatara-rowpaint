@@ -40,7 +40,10 @@ stand in for *ROWPAINT-PRESETS* digit by digit.")
 (FG . BG) to the count, counted in the background as TABLE is read and kept with it since.")
   (changed nil :documentation "When the file's colours or pairs were last changed this session, a universal time,
 or NIL.")
-  (note nil :documentation "Words about the file of colours beside the file, when it was passed over."))
+  (note nil :documentation "Words about the file of colours beside the file, when it was passed over.")
+  (waiting '() :documentation "Work on the file's colours waiting its turn (ROWPAINT-IN-TURN), the first asked
+first.")
+  (busy nil :documentation "True while a piece of work on the file's colours runs in the background."))
 
 (defun rowpaint-state (buffer)
   "What rowpaint knows of BUFFER's file (ROWPAINT-STATE), or NIL before it is
@@ -91,18 +94,20 @@ has colours kept."
 
 (defun rowpaint-take-colours (buffer state)
   "Read the colours of STATE, BUFFER's file now summed, in the background, and
-have them shown once read; those from the file beside it that stand under 3:1
-made readable (ROWPAINT-MAKE-READABLE), and said."
+have them shown once read; those from the file beside it taken as they are
+shown, pairs under 3:1 made readable and many colours rounded
+\(ROWPAINT-MAKE-READABLE), and said."
   (setf (rowpaint-state-status state) :reading)
   (let ((path (rowpaint-state-path state)) (sum (rowpaint-state-sum state)))
     (work-later buffer "reading the colours"
                 (lambda ()
                   (multiple-value-bind (table source bad note pairs) (rowpaint-read-colours path sum)
-                    (let ((readable (if (eq source :beside) (rowpaint-make-readable table pairs) 0)))
-                      (list table source bad note pairs readable (rowpaint-colour-counts table)))))
+                    (multiple-value-bind (readable rounded)
+                        (if (eq source :beside) (rowpaint-make-readable table pairs) 0)
+                      (list table source bad note pairs readable rounded (rowpaint-colour-counts table)))))
                 (lambda (read)
                   (when (eq (rowpaint-state buffer) state)
-                    (destructuring-bind (table source bad note pairs readable counts) read
+                    (destructuring-bind (table source bad note pairs readable rounded counts) read
                       (setf (rowpaint-state-table state) table (rowpaint-state-source state) source
                             (rowpaint-state-pairs state) pairs (rowpaint-state-readable state) readable
                             (rowpaint-state-bad state) bad (rowpaint-state-note state) note
@@ -110,9 +115,10 @@ made readable (ROWPAINT-MAKE-READABLE), and said."
                       (rowpaint-colours-changed)
                       (when (eq source :beside)
                         (message "rowpaint: colours of ~a beside the file, ~:d line~:p~
-                                  ~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~[~:;, ~:*~:d line~:p passed over~]"
+                                  ~:[~;, its colours rounded to 4,096~]~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~
+                                  ~[~:;, ~:*~:d line~:p passed over~]"
                                  (native-file-name (rowpaint-beside-path path)) (hash-table-count table)
-                                 readable bad))
+                                 rounded readable bad))
                       (when (and (plusp bad) (not (eq source :beside)))
                         (message "rowpaint: ~:d line~:p of the colours of ~a made no sense: passed over"
                                  bad (native-file-name path))))))

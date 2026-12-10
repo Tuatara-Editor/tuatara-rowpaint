@@ -40,7 +40,14 @@ cannot reach past the part shown, so nothing outside it is touched either.
 on. ~C-c P C~ takes them off every line of the file, after asking.
 
 ~C-c P l~ lists the painted lines with their numbers, their colours and the
-start of their text. ~RET~ on one goes to that line.
+start of their text. ~RET~ on one goes to that line. A file of more than
+2,000 painted lines lists the first 2,000, and the heading says how many
+there are in all.
+
+Painting or clearing more than 10,000 lines at once, or listing that many,
+is done in the background, the letter =P= lit in the mode line meanwhile;
+the lines change colour once it is done, and the commands you give meanwhile
+follow in order.
 
 ** When nothing is painted yet
 

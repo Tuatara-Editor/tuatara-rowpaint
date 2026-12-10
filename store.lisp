@@ -33,6 +33,11 @@ it is on make no sense.")
 ground: a pair of your own below it is painted all the same, and said; one
 from a file beside the file or read in is made readable.")
 
+(defparameter *rowpaint-outside-colours-most* 256
+  "The most colours a file of colours from outside, beside a file or read in,
+is shown in as they are written; one holding more has each rounded to one of
+4,096, as the terminal rounds a program's.")
+
 (defparameter *rowpaint-journal-slack* 256
   "How many lines a journal of colours may hold beyond twice the painted lines it
 leaves before it is written again with those alone.")
@@ -59,11 +64,11 @@ journals, for you alone, in the state directory: made the first time, in the
 background as a file is looked at, then kept."
   (or *rowpaint-export-directory* (setf *rowpaint-export-directory* (private-state-directory "rowpaint/exports/"))))
 
-(defun rowpaint-table-copy (table)
-  "A copy of TABLE, a file's colours or its pairs, made on the editor's thread
-for work in the background to read while the editor changes the original.
-Complexity: O(TABLE)."
-  (let ((copy (make-hash-table :size (max 16 (hash-table-count table)))))
+(defun rowpaint-table-copy (table &optional synchronized)
+  "A copy of TABLE, a file's colours or its pairs, for work in the background
+to read or change while the original is shown: SYNCHRONIZED for one other
+threads may read while it is changed. Complexity: O(TABLE)."
+  (let ((copy (make-hash-table :size (max 16 (hash-table-count table)) :synchronized synchronized)))
     (maphash (lambda (key value) (setf (gethash key copy) value)) table)
     copy))
 
@@ -202,29 +207,60 @@ file, so it is called in the background."
             (t (multiple-value-bind (table bad pairs) (rowpaint-replay lines)
                  (values sum table bad pairs)))))))
 
+(defun rowpaint-round-colour (colour)
+  "COLOUR, #rrggbb, its red, green and blue each rounded to the nearest of
+sixteen steps, one of 4,096 colours, as the terminal rounds a program's
+colours; NIL for NIL."
+  (and colour (colour-hex (mapcar (lambda (c) (* 17 (round c 17))) (colour-components colour)))))
+
+(defun rowpaint-colours-over-p (tables most)
+  "True when the pairs of colours in TABLES, a list of a file's lines and its
+own pairs (ROWPAINT-REPLAY), hold more than MOST colours, text and grounds
+counted together. Complexity: O(the pairs)."
+  (let ((seen (make-hash-table :test 'equal)))
+    (dolist (table tables nil)
+      (maphash (lambda (key colours)
+                 (declare (ignore key))
+                 (dolist (colour (list (car colours) (cdr colours)))
+                   (when (and colour (not (gethash colour seen)))
+                     (setf (gethash colour seen) t)
+                     (when (> (hash-table-count seen) most)
+                       (return-from rowpaint-colours-over-p t)))))
+               table))))
+
 (defun rowpaint-make-readable (table pairs)
-  "Make readable, in place, each pair of colours of TABLE and PAIRS (a file's
-lines and its own pairs, from outside) whose text colour and ground stand
-less than *ROWPAINT-LEAST-CONTRAST* apart, a colour left out taken as the
-window's: its ground kept, its text drawn in the window's text or ground
-colour, whichever reads better on it (READABLE-TEXT-COLOUR), as the terminal
-draws a program's unreadable text. How many were made so. Complexity: O(the
-pairs)."
+  "Take in place each pair of colours of TABLE and PAIRS (a file's lines and
+its own pairs, from outside) as it is shown. When they hold more than
+*ROWPAINT-OUTSIDE-COLOURS-MOST* colours, each is rounded to one of 4,096
+\(ROWPAINT-ROUND-COLOUR), so that a file from outside makes no more faces than
+the terminal does; fewer are left as they are. A pair whose text colour and
+ground stand less than *ROWPAINT-LEAST-CONTRAST* apart, a colour left out
+taken as the window's, is made readable: its ground kept, its text drawn in
+the window's text or ground colour, whichever reads better on it
+\(READABLE-TEXT-COLOUR), as the terminal draws a program's unreadable text.
+How many pairs were made readable, and true as a second value when the
+colours were rounded. Complexity: O(the pairs)."
   (let ((made 0)
         (text (face-attribute :default :fg))
-        (paper (face-attribute :default :bg)))
-    (flet ((mend (key colours table)
-             (let* ((fg (or (car colours) text)) (bg (or (cdr colours) paper))
-                    (ratio (and fg bg (contrast-ratio fg bg))))
-               (when (and ratio (< ratio *rowpaint-least-contrast*))
-                 (let ((readable (and bg (colour-hex (readable-text-colour bg)))))
-                   (when readable
-                     (setf (gethash key table) (cons readable (cdr colours)))
-                     (incf made)))))))
-      (dolist (each (list table pairs))
-        (loop for (key . colours) in (loop for k being the hash-keys of each using (hash-value v) collect (cons k v))
-              do (mend key colours each))))
-    made))
+        (paper (face-attribute :default :bg))
+        (over (rowpaint-colours-over-p (list table pairs) *rowpaint-outside-colours-most*))
+        (rounded (make-hash-table :test 'equal)))
+    (flet ((round-colour (colour)
+             (if (and colour over)
+                 (or (gethash colour rounded) (setf (gethash colour rounded) (rowpaint-round-colour colour)))
+                 colour)))
+      (flet ((mend (key colours table)
+               (let* ((colours (if over (cons (round-colour (car colours)) (round-colour (cdr colours))) colours))
+                      (fg (or (car colours) text)) (bg (or (cdr colours) paper))
+                      (ratio (and fg bg (contrast-ratio fg bg)))
+                      (readable (and ratio (< ratio *rowpaint-least-contrast*) bg
+                                     (colour-hex (readable-text-colour bg)))))
+                 (cond (readable (incf made) (setf (gethash key table) (cons readable (cdr colours))))
+                       (over (setf (gethash key table) colours))))))
+        (dolist (each (list table pairs))
+          (loop for (key . colours) in (loop for k being the hash-keys of each using (hash-value v) collect (cons k v))
+                do (mend key colours each)))))
+    (values made over)))
 
 (defun rowpaint-read-colours (path sum)
   "The colours kept for the file at PATH, whose SHA-256 sum is SUM: those of its
@@ -257,3 +293,42 @@ that leaves a line as it is gives no line."
           end
         else
           when had collect (rowpaint-clear-line line)))
+
+(defun rowpaint-change-table (table lines colours)
+  "Change TABLE, a file's colours (ROWPAINT-REPLAY), in place: each of LINES,
+a list of lines (from 0) and of ranges (FIRST . LAST) of them, or :ALL for
+every line TABLE paints, gets the colours COLOURS, a function of the line's
+colours (FG . BG) or NIL, gives: a pair (FG . BG), or NIL to take its colours
+away. Four values: the journal's lines for the lines that changed, how many
+changed, a table from each pair to how many more lines it paints (fewer when
+below 0), and the pairs the lines are painted in after. Complexity: O(LINES),
+or O(TABLE) for :ALL."
+  (let ((journal '()) (count 0) (deltas (make-hash-table :test 'equal)) (pairs (make-hash-table :test 'equal)))
+    (flet ((change (line)
+             (let* ((had (gethash line table))
+                    (now (funcall colours had)))
+               (when now
+                 (setf (gethash now pairs) t))
+               (unless (equal had now)
+                 (when had
+                   (decf (gethash had deltas 0)))
+                 (cond (now (incf (gethash now deltas 0))
+                            (setf (gethash line table) now)
+                            (push (rowpaint-paint-line line (car now) (cdr now)) journal))
+                       (t (remhash line table)
+                          (push (rowpaint-clear-line line) journal)))
+                 (incf count)))))
+      (if (eq lines :all)
+          (dolist (line (loop for line being the hash-keys of table collect line))
+            (change line))
+          (dolist (each lines)
+            (if (consp each)
+                (loop for line from (car each) to (cdr each) do (change line))
+                (change each)))))
+    (values (nreverse journal) count deltas (loop for pair being the hash-keys of pairs collect pair))))
+
+(defun rowpaint-first-painted (table most)
+  "The first MOST lines (from 0) TABLE, a file's colours, paints, in order, and
+how many it paints in all. Complexity: O(TABLE log TABLE)."
+  (let ((lines (sort (loop for line being the hash-keys of table collect line) #'<)))
+    (values (if (> (length lines) most) (subseq lines 0 most) lines) (length lines))))

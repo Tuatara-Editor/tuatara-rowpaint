@@ -60,7 +60,8 @@ own faces.
 A file of colours from outside (one beside the file, or one you read in)
 cannot hide a line: a pair of its colours under 3:1 keeps its ground and has
 its text drawn in your theme's text or ground colour, and rowpaint says how
-many it made readable.
+many it made readable. One in more than 256 colours has them rounded to the
+nearest of 4,096, as the terminal rounds a program's colours.
 
 ## What it needs
 

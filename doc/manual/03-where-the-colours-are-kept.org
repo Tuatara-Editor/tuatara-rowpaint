@@ -40,6 +40,12 @@ they paint and how many pairs were made readable; ~C-c P l~ and the manager say
 it too. Colours you paint yourself stay as you chose them, with only a
 warning when they are under 3:1.
 
+A file of colours from outside in more than 256 colours has each of them
+rounded to the nearest of 4,096, as the terminal rounds a program's colours,
+and the echo area says so. The difference cannot be seen, but such a file
+cannot fill the session with colours of its own. A file in fewer colours is
+shown exactly as written.
+
 ** Copying out and reading back
 
 ~C-c P e~ writes the colours into a file of their own. It asks where in the
@@ -54,7 +60,8 @@ to included: that is refused and said.
 file it is offered first. Only a file of colours for this very file is taken:
 the sum in it must match. The lines it paints are painted, and the others keep
 their colours. Pairs under 3:1 in it are made readable, as for a file beside
-the file.
+the file. It is read in the background, after any painting you asked for
+before it, and painting you ask for meanwhile follows it.
 
 ** The file's format
 
