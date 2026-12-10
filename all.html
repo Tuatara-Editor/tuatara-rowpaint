@@ -82,7 +82,13 @@ cannot reach past the part shown, so nothing outside it is touched either.</p>
 <p><kbd>C-c P c</kbd> takes the colours off the selected lines, or the line the cursor is
 on. <kbd>C-c P C</kbd> takes them off every line of the file, after asking.</p>
 <p><kbd>C-c P l</kbd> lists the painted lines with their numbers, their colours and the
-start of their text. <kbd>RET</kbd> on one goes to that line.</p>
+start of their text. <kbd>RET</kbd> on one goes to that line. A file of more than
+2,000 painted lines lists the first 2,000, and the heading says how many
+there are in all.</p>
+<p>Painting or clearing more than 10,000 lines at once, or listing that many,
+is done in the background, the letter <code>P</code> lit in the mode line meanwhile;
+the lines change colour once it is done, and the commands you give meanwhile
+follow in order.</p>
 <h2 id="02-painting-lines--when-nothing-is-painted-yet"><span class="num">2.5</span> When nothing is painted yet</h2>
 <p>The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
@@ -132,6 +138,11 @@ text. The echo area says, once, where the colours came from, how many lines
 they paint and how many pairs were made readable; <kbd>C-c P l</kbd> and the manager say
 it too. Colours you paint yourself stay as you chose them, with only a
 warning when they are under 3:1.</p>
+<p>A file of colours from outside in more than 256 colours has each of them
+rounded to the nearest of 4,096, as the terminal rounds a program's colours,
+and the echo area says so. The difference cannot be seen, but such a file
+cannot fill the session with colours of its own. A file in fewer colours is
+shown exactly as written.</p>
 <h2 id="03-where-the-colours-are-kept--copying-out-and-reading-back"><span class="num">3.3</span> Copying out and reading back</h2>
 <p><kbd>C-c P e</kbd> writes the colours into a file of their own. It asks where in the
 minibuffer each time, and offers <code>rowpaint/exports/</code> in the state directory
@@ -144,7 +155,8 @@ to included: that is refused and said.</p>
 file it is offered first. Only a file of colours for this very file is taken:
 the sum in it must match. The lines it paints are painted, and the others keep
 their colours. Pairs under 3:1 in it are made readable, as for a file beside
-the file.</p>
+the file. It is read in the background, after any painting you asked for
+before it, and painting you ask for meanwhile follows it.</p>
 <h2 id="03-where-the-colours-are-kept--the-files-format"><span class="num">3.4</span> The file's format</h2>
 <p>A file of colours is plain text:</p>
 <pre class="ex"># tuatara-rowpaint 1
@@ -266,7 +278,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><td>none</td><td><kbd>C-c P C</kbd></td><td><code>rowpaint-clear-all</code></td><td>Take away the colours of every line of this file, after asking.</td></tr>
 <tr><td>none</td><td><kbd>C-c P e</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (in rowpaint/exports/ of the state directory at first): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each painted line, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c P i</kbd></td><td><code>rowpaint-import</code></td><td>Read a file of colours, written by M-x rowpaint-export or put beside the file as NAME.rowpaint (offered first when there is one), and paint this file's lines as it says, when it holds the colours of this very file: those it does not name stay as they are.</td></tr>
-<tr><td>none</td><td><kbd>C-c P l</kbd></td><td><code>rowpaint-list</code></td><td>List the painted lines of this file, with their colours and their text; l on one goes to it.</td></tr>
+<tr><td>none</td><td><kbd>C-c P l</kbd></td><td><code>rowpaint-list</code></td><td>List the painted lines of this file, with their colours and their text, the first <strong>ROWPAINT-LIST-MOST</strong> of them when there are more; l on one goes to it.</td></tr>
 <tr><td>none</td><td><kbd>C-c P m</kbd></td><td><code>rowpaint-manager</code></td><td>Show the rowpaint manager for this file: its nine numbered pairs of colours, each with a sample, its colours, where it comes from and how many lines it paints, to give the file pairs of its own; and every file whose colours the state directory keeps, to open, copy out or forget.</td></tr>
 <tr><td>none</td><td><kbd>C-c b</kbd></td><td><code>rowpaint-manager-both</code></td><td>Give the pair on the current line a text colour and a ground of this file's own, each asked for as #RRGGBB, one left empty to leave it out.</td></tr>
 <tr><td>none</td><td><kbd>C-c d</kbd></td><td><code>rowpaint-manager-drop</code></td><td>Take away this file's own pair on the current line, so that the setting's (<strong>ROWPAINT-PRESETS</strong>) stands again.</td></tr>

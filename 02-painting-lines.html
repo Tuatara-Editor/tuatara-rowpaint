@@ -50,7 +50,13 @@ cannot reach past the part shown, so nothing outside it is touched either.</p>
 <p><kbd>C-c P c</kbd> takes the colours off the selected lines, or the line the cursor is
 on. <kbd>C-c P C</kbd> takes them off every line of the file, after asking.</p>
 <p><kbd>C-c P l</kbd> lists the painted lines with their numbers, their colours and the
-start of their text. <kbd>RET</kbd> on one goes to that line.</p>
+start of their text. <kbd>RET</kbd> on one goes to that line. A file of more than
+2,000 painted lines lists the first 2,000, and the heading says how many
+there are in all.</p>
+<p>Painting or clearing more than 10,000 lines at once, or listing that many,
+is done in the background, the letter <code>P</code> lit in the mode line meanwhile;
+the lines change colour once it is done, and the commands you give meanwhile
+follow in order.</p>
 <h2 id="when-nothing-is-painted-yet"><span class="num">2.5</span> When nothing is painted yet</h2>
 <p>The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
