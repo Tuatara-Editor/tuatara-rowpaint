@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.60 and later</small>
+<small>for Tuatara 0.90.62 and later</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>rowpaint Manual</h1>
-<p class="lead">for Tuatara 0.90.60 and later, every chapter on one page</p>
+<p class="lead">for Tuatara 0.90.62 and later, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-what-rowpaint-is">
 <h1 id="01-what-rowpaint-is--what-rowpaint-is">What rowpaint is</h1>
@@ -47,6 +47,7 @@ it. Nothing is ever written in a directory set as evidence
 <tr><td><kbd>C-c P 1</kbd> to <kbd>9</kbd></td><td>Paint them with a numbered pair of colours</td></tr>
 <tr><td><kbd>C-c P c</kbd></td><td>Clear the lines selected, or this line</td></tr>
 <tr><td><kbd>C-c P C</kbd></td><td>Take the colours off every line</td></tr>
+<tr><td><kbd>C-c P t</kbd></td><td>Hide the colours of this buffer, or show them</td></tr>
 <tr><td><kbd>C-c P l</kbd></td><td>List the painted lines, go to one</td></tr>
 <tr><td><kbd>C-c P m</kbd></td><td>The manager: pairs, and every file with colours</td></tr>
 <tr><td><kbd>C-c P e</kbd></td><td>Copy the colours out to a file</td></tr>
@@ -81,6 +82,9 @@ cannot reach past the part shown, so nothing outside it is touched either.</p>
 <h2 id="02-painting-lines--clearing-and-listing"><span class="num">2.4</span> Clearing and listing</h2>
 <p><kbd>C-c P c</kbd> takes the colours off the selected lines, or the line the cursor is
 on. <kbd>C-c P C</kbd> takes them off every line of the file, after asking.</p>
+<p><kbd>C-c P t</kbd> hides the colours of this buffer's lines, or shows them again. They
+stay kept as they are, and painting or clearing lines shows them again. It
+holds for this buffer alone, until it is killed.</p>
 <p><kbd>C-c P l</kbd> lists the painted lines with their numbers, their colours and the
 start of their text. <kbd>RET</kbd> on one goes to that line. A file of more than
 2,000 painted lines lists the first 2,000, and the heading says how many
@@ -88,14 +92,22 @@ there are in all.</p>
 <p>Painting or clearing more than 10,000 lines at once, or listing that many,
 is done in the background, the letter <code>P</code> lit in the mode line meanwhile;
 the lines change colour once it is done, and the commands you give meanwhile
-follow in order.</p>
+follow in order. Clearing looks only at the painted lines in the selection,
+however many lines it holds, and a large clear runs in the background too.
+Painting refuses a selection of more than 1,000,000 lines, each painted line
+being kept in memory, and says so: <code>More than 1,000,000 lines, each painted
+line kept in memory: nothing painted</code>.</p>
 <h2 id="02-painting-lines--when-nothing-is-painted-yet"><span class="num">2.5</span> When nothing is painted yet</h2>
 <p>The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
 file may have colours: a file of colours lies beside it, colours are kept for
 a file of this path and size, or it was summed already in this session. Any
-other file is summed the first time you use a rowpaint command on it: that
-command then says to wait, and you run it again once the sum is made. The
+other file is summed the first time you use a rowpaint command on it: the
+echo area says <code>Summing NAME: done once its colours are read</code>, and the paint,
+clear, list or export you asked for is done then, on the lines chosen when you
+gave it. If the buffer was changed meanwhile it is dropped, and the echo area
+says <code>nothing done to NAME, changed while it was summed</code>. Only the last such
+command waits. The
 letter <code>P</code> is lit in the mode line while a file is summed, and a large file
 takes a moment. Until the sum is known no colours are shown.</p>
 <p>rowpaint paints only a buffer whose text is the file's own octets. A view made
@@ -145,18 +157,29 @@ cannot fill the session with colours of its own. A file in fewer colours is
 shown exactly as written.</p>
 <h2 id="03-where-the-colours-are-kept--copying-out-and-reading-back"><span class="num">3.3</span> Copying out and reading back</h2>
 <p><kbd>C-c P e</kbd> writes the colours into a file of their own. It asks where in the
-minibuffer each time, and offers <code>rowpaint/exports/</code> in the state directory
-first. A name already taken gets <code>(2)</code> and so on, and nothing is written over.
-You may write it beside the file, as <code>NAME.rowpaint</code>, where it is read as the
-file's colours when the state directory has none. Nothing is written in a
-directory set as evidence (<code>*evidence-directories*</code>), the place a link leads
-to included: that is refused and said.</p>
+minibuffer each time, and offers the file's own directory first, as
+<code>NAME.rowpaint</code> beside the file, where it is read as the file's colours when
+the state directory has none. Where <code>*copy-out-directory*</code> names another place
+(<code>:downloads</code> or a directory), that is offered instead. For a file in an
+evidence directory (<code>*evidence-directories*</code>) it offers your download
+directory, or what <code>*copy-out-evidence-directory*</code> says. A name already taken
+gets <code>(2)</code> and so on, and nothing is written over, with one exception: when
+the name is <code>NAME.rowpaint</code> beside the file and one is there, it asks
+<code>Replace NAME.rowpaint beside the file?</code>. <kbd>y</kbd> writes it over whole, the old or
+the new and never half; <kbd>n</kbd> writes nothing. To share updated colours, export
+again beside the file and answer <kbd>y</kbd>. Nothing is written in a
+directory set as evidence, the place a link leads to included: that is refused
+and said. That holds for the file beside a file of evidence too: it is refused
+at once, without asking.</p>
 <p><kbd>C-c P i</kbd> reads such a file back. When there is a file of colours beside the
 file it is offered first. Only a file of colours for this very file is taken:
 the sum in it must match. The lines it paints are painted, and the others keep
 their colours. Pairs under 3:1 in it are made readable, as for a file beside
 the file. It is read in the background, after any painting you asked for
 before it, and painting you ask for meanwhile follows it.</p>
+<p>A file of pairs alone, written from the manager's marked pairs (chapter 4), is
+read by <kbd>C-c P i</kbd> into any file: its pairs become that file's own, and the
+lines painted in a pair before are painted in its new colours.</p>
 <h2 id="03-where-the-colours-are-kept--the-files-format"><span class="num">3.4</span> The file's format</h2>
 <p>A file of colours is plain text:</p>
 <pre class="ex"># tuatara-rowpaint 1
@@ -185,18 +208,24 @@ with a pair of colours numbered 1 to 9, without asking anything. As for
 <tr><th>Key</th><th>Text</th><th>Ground</th><th>Looks like</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>C-c P 1</kbd></td><td>#ff0000</td><td>#000000</td><td>red on black</td></tr>
-<tr><td><kbd>C-c P 2</kbd></td><td>#000000</td><td>#ff0000</td><td>black on red</td></tr>
-<tr><td><kbd>C-c P 3</kbd></td><td>#ffff00</td><td>#000000</td><td>yellow on black</td></tr>
-<tr><td><kbd>C-c P 4</kbd></td><td>#000000</td><td>#ffd700</td><td>black on gold</td></tr>
-<tr><td><kbd>C-c P 5</kbd></td><td>#00ff00</td><td>#000000</td><td>green on black</td></tr>
-<tr><td><kbd>C-c P 6</kbd></td><td>#000000</td><td>#00e5ff</td><td>black on cyan</td></tr>
-<tr><td><kbd>C-c P 7</kbd></td><td>#ffffff</td><td>#0000cc</td><td>white on blue</td></tr>
-<tr><td><kbd>C-c P 8</kbd></td><td>#ffffff</td><td>#a000a0</td><td>white on purple</td></tr>
-<tr><td><kbd>C-c P 9</kbd></td><td>#000000</td><td>#c0c0c0</td><td>black on grey</td></tr>
+<tr><td><kbd>C-c P 1</kbd></td><td>#ff0000</td><td>none</td><td>red text</td></tr>
+<tr><td><kbd>C-c P 2</kbd></td><td>#00ff00</td><td>none</td><td>green text</td></tr>
+<tr><td><kbd>C-c P 3</kbd></td><td>#ff9000</td><td>none</td><td>orange text</td></tr>
+<tr><td><kbd>C-c P 4</kbd></td><td>#4d7dff</td><td>none</td><td>blue text</td></tr>
+<tr><td><kbd>C-c P 5</kbd></td><td>#8000ff</td><td>none</td><td>purple text</td></tr>
+<tr><td><kbd>C-c P 6</kbd></td><td>#f3f4f6</td><td>#2c5484</td><td>white on blue</td></tr>
+<tr><td><kbd>C-c P 7</kbd></td><td>#f3f4f6</td><td>#7533bd</td><td>white on violet</td></tr>
+<tr><td><kbd>C-c P 8</kbd></td><td>#000000</td><td>#ffba00</td><td>black on amber</td></tr>
+<tr><td><kbd>C-c P 9</kbd></td><td>#dadada</td><td>#540b0c</td><td>white on rust</td></tr>
 </tbody></table></div>
-<p>Each pair stands at least 3:1 apart in contrast, and each has a ground of its
-own, so it shows on a light theme and a dark one. The command is
+<p>Pairs 1 to 5 have no ground: their text is drawn on the window's own
+ground, the theme's, bright, and made for a dark theme: each stands at least 3:1 from a dark
+ground, but green and orange read poorly on a white one, so with a light theme
+set pairs of your own. Painting a line that
+has no colours with one leaves it on the theme's ground; a line already
+painted with a ground keeps that ground (clear it first with <kbd>C-c P c</kbd> to get
+the theme's back). Each pair stands at least 3:1 apart in contrast. The
+command is
 <code>rowpaint-paint-preset</code>; from <kbd>M-x</kbd> give it the digit as a count, as in
 <kbd>C-u 3 M-x rowpaint-paint-preset</kbd>. A digit with no pair says so and paints
 nothing.</p>
@@ -218,34 +247,63 @@ digit, so that a case's colour code travels with its colours. They are kept
 with its colours: in the state directory, and in a file of colours copied out
 or put beside the file. A digit the file has no pair for uses the setting's.</p>
 <h2 id="04-numbered-pairs-and-the-manager--the-manager"><span class="num">4.4</span> The manager</h2>
-<p><kbd>C-c P m</kbd> opens the manager. At the top are the file's nine pairs, one row
-each: a sample painted in the pair, its text colour and ground, where the pair
-comes from (this file, the file beside it, the setting, or none) and how many
-lines of the file it paints. On a row:</p>
+<p><kbd>C-c P m</kbd> opens the manager. At the top are the nine pairs of the file you
+came from, one row each: a sample painted in the pair, its text colour and
+ground, where the pair comes from (this file, the file beside it, the setting,
+or none) and how many lines of the file it paints. Under them is a section for
+each file whose colours the state directory keeps. Its heading is its name,
+with the count of its painted lines, and <code>not there now</code> when it is gone. Two
+lines under it say where it was last opened, alone on the first, shortened in
+the middle only when longer than 76 characters (its first name and as many of
+its last names as fit kept, <code>~/…/testdata/milgantic.csv</code>), then its size, its
+painted lines and when its colours last changed on the second. Keys on either
+line act on the file as on its heading. Each has all nine pairs under it, its own or else the setting's, with where they
+come from and how many lines they paint.</p>
+<p>A pair of any file can be marked. On a row:</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Key</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>C-c t</kbd></td><td>Give the pair a text colour of this file's own</td></tr>
-<tr><td><kbd>C-c g</kbd></td><td>Give it a ground of this file's own</td></tr>
-<tr><td><kbd>C-c b</kbd></td><td>Give it both</td></tr>
+<tr><td><kbd>m</kbd></td><td>Mark the pair (<code>&gt;</code>)</td></tr>
+<tr><td><kbd>d</kbd></td><td>Mark it to be set back to the setting's (<code>D</code>)</td></tr>
+<tr><td><kbd>x</kbd></td><td>Set back the pairs marked <code>D</code>, after asking (<code>y</code> or <code>n</code>)</td></tr>
+<tr><td><kbd>D</kbd></td><td>Set back the pairs marked <code>&gt;</code>, or the one on the line, after asking</td></tr>
+<tr><td><kbd>C-c t</kbd></td><td>Give the pairs marked, or the one on the line, a text colour</td></tr>
+<tr><td><kbd>C-c g</kbd></td><td>Give them a ground</td></tr>
+<tr><td><kbd>C-c b</kbd></td><td>Give them both</td></tr>
 <tr><td><kbd>C-c d</kbd></td><td>Take the file's own pair away: the setting's again</td></tr>
 </tbody></table></div>
 <p>Each asks for a colour as <kbd>C-c P p</kbd> does, says when a pair is under 3:1, and
-writes to the state directory alone.</p>
-<p>Under them is a section for each file whose colours the state directory
-keeps: its name, where it was last opened, its size, its painted lines and
-when its colours last changed, with its own pairs under it. On such a line:</p>
+writes to the state directory alone. The marked pairs may be of several files
+at once, and of files that are not open: those are changed in the state
+directory. Changing a pair recolours the lines already painted in its old
+colours, in the new ones: each colour the old pair gave becomes the new
+pair's, or goes when the new pair gives none, and a colour the old pair left
+out stays as the line has it. A line left with no colour is cleared. A line keeps only its colours, so a line you painted
+in the same colours by hand changes too. Pairs changed together, marked or read from a file of pairs, are each worked
+out from the pairs as they were before, so swapping two pairs keeps their
+lines apart. Taking a pair away, with <kbd>C-c d</kbd>, <kbd>x</kbd>
+or <kbd>D</kbd>, paints those lines in the setting's pair instead.</p>
+<p><kbd>C-c e</kbd> (or <kbd>C-c P e</kbd>) with pairs marked writes a file of those pairs alone,
+offered as <code>pairs.rowpaint</code> in the place <code>*copy-out-directory*</code> says. It is
+refused, and says so, when two marked pairs have the same digit and different
+colours. <kbd>C-c P i</kbd> in any file reads such a file: its pairs become that file's
+own, and the lines painted in a pair before are painted in its new colours.</p>
+<p>On a file's line, with none marked:</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Key</th><th>What it does</th></tr>
 </thead>
 <tbody>
 <tr><td><kbd>RET</kbd>, <kbd>C-c o</kbd></td><td>Open the file, where it was last opened</td></tr>
-<tr><td><kbd>C-c e</kbd></td><td>Copy its colours out to a file</td></tr>
+<tr><td><kbd>C-c e</kbd>, <kbd>C-c P e</kbd></td><td>Copy its colours out to a file</td></tr>
 <tr><td><kbd>C-c k</kbd></td><td>Forget its colours, after asking</td></tr>
 </tbody></table></div>
+<p>A file that is no longer where it was last opened is listed after the others,
+with <code>not there now</code> beside its heading. Its colours stay kept. <kbd>C-c P e</kbd> on
+a line writes out the colours of the file that line is in, the file at hand's
+own pairs included.</p>
 <p>A file with no painted lines and no pairs of its own is not listed, even
 when the state directory still holds its journal.</p>
 <p>The manager stays current while it is open: painting, clearing, reading
@@ -276,19 +334,20 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-c P c</kbd></td><td><code>rowpaint-clear</code></td><td>Take away the colours of the lines the selection touches, or of the line point is on: only of the lines shown, those search filters or folds hide left as they are.</td></tr>
 <tr><td>none</td><td><kbd>C-c P C</kbd></td><td><code>rowpaint-clear-all</code></td><td>Take away the colours of every line of this file, after asking.</td></tr>
-<tr><td>none</td><td><kbd>C-c P e</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (in rowpaint/exports/ of the state directory at first): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each painted line, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>
+<tr><td>none</td><td><kbd>C-c P e</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (beside the file at first, as <strong>COPY-OUT-DIRECTORY</strong> says): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each painted line, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c P i</kbd></td><td><code>rowpaint-import</code></td><td>Read a file of colours, written by M-x rowpaint-export or put beside the file as NAME.rowpaint (offered first when there is one), and paint this file's lines as it says, when it holds the colours of this very file: those it does not name stay as they are.</td></tr>
 <tr><td>none</td><td><kbd>C-c P l</kbd></td><td><code>rowpaint-list</code></td><td>List the painted lines of this file, with their colours and their text, the first <strong>ROWPAINT-LIST-MOST</strong> of them when there are more; l on one goes to it.</td></tr>
 <tr><td>none</td><td><kbd>C-c P m</kbd></td><td><code>rowpaint-manager</code></td><td>Show the rowpaint manager for this file: its nine numbered pairs of colours, each with a sample, its colours, where it comes from and how many lines it paints, to give the file pairs of its own; and every file whose colours the state directory keeps, to open, copy out or forget.</td></tr>
-<tr><td>none</td><td><kbd>C-c b</kbd></td><td><code>rowpaint-manager-both</code></td><td>Give the pair on the current line a text colour and a ground of this file's own, each asked for as #RRGGBB, one left empty to leave it out.</td></tr>
-<tr><td>none</td><td><kbd>C-c d</kbd></td><td><code>rowpaint-manager-drop</code></td><td>Take away this file's own pair on the current line, so that the setting's (<strong>ROWPAINT-PRESETS</strong>) stands again.</td></tr>
-<tr><td>none</td><td><kbd>C-c e</kbd></td><td><code>rowpaint-manager-export</code></td><td>Write the colours of the file the current line is in into a file of their own, asked for in the minibuffer, as M-x rowpaint-export writes them.</td></tr>
+<tr><td>none</td><td><kbd>C-c b</kbd></td><td><code>rowpaint-manager-both</code></td><td>Give the pairs marked, or the pair on the current line, a text colour and a ground of their file's own, each asked for as #RRGGBB, one left empty to leave it out.</td></tr>
+<tr><td>none</td><td><kbd>C-c d</kbd></td><td><code>rowpaint-manager-drop</code></td><td>Take away the file's own pair of the pairs marked, or of the pair on the current line, so that the setting's stands again; the lines painted in the file's own are painted in the setting's.</td></tr>
+<tr><td>none</td><td><kbd>C-c e</kbd></td><td><code>rowpaint-manager-export</code></td><td>Write the pairs marked into a file of pairs alone, which M-x rowpaint-import gives any file as its own; with none marked, the colours of the file the current line is in into a file of their own, as M-x rowpaint-export writes them.</td></tr>
 <tr><td>none</td><td><kbd>C-c k</kbd></td><td><code>rowpaint-manager-forget</code></td><td>Forget the colours of the file the current line is in, after asking: its journal in the state directory is deleted, and nothing else.</td></tr>
-<tr><td>none</td><td><kbd>C-c g</kbd></td><td><code>rowpaint-manager-ground</code></td><td>Give the pair on the current line a ground of this file's own, asked for as #RRGGBB, its text colour as it is.</td></tr>
+<tr><td>none</td><td><kbd>C-c g</kbd></td><td><code>rowpaint-manager-ground</code></td><td>Give the pairs marked, or the pair on the current line, a ground of their file's own, asked for as #RRGGBB, each keeping its text colour.</td></tr>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>rowpaint-manager-open</code></td><td>Open the file the current line is in, where it was last opened, as any file is visited; whether it is still there is looked at in the background.</td></tr>
-<tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>rowpaint-manager-text</code></td><td>Give the pair on the current line a text colour of this file's own, asked for as #RRGGBB, its ground as it is.</td></tr>
+<tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>rowpaint-manager-text</code></td><td>Give the pairs marked, or the pair on the current line, a text colour of their file's own, asked for as #RRGGBB, each keeping its ground.</td></tr>
 <tr><td>none</td><td><kbd>C-c P p</kbd></td><td><code>rowpaint-paint</code></td><td>Paint the lines the selection touches, or the line point is on, with a text colour and a ground of your own, each asked for as #RRGGBB, either left empty to leave that colour as it was.</td></tr>
 <tr><td>none</td><td><kbd>C-c P 1</kbd>, <kbd>C-c P 2</kbd>, <kbd>C-c P 3</kbd></td><td><code>rowpaint-paint-preset</code></td><td>Paint the lines the selection touches, or the line point is on, with the pair of colours of the digit that ran it: C-c P 1 to C-c P 9, or a count before M-x.</td></tr>
+<tr><td>none</td><td><kbd>C-c P t</kbd></td><td><code>rowpaint-toggle</code></td><td>Hide the colours of this buffer's lines, or show them again.</td></tr>
 </tbody></table></div>
 <h2 id="05-every-command-and-setting--every-setting"><span class="num">5.2</span> Every setting</h2>
 <div class="tablewrap"><table>
@@ -296,7 +355,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*rowpaint-presets*</code></td><td><code>((1 &quot;#ff0000&quot; &quot;#000000&quot;) (2 &quot;#000000&quot; &quot;#...</code></td><td>a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL</td><td>The numbered pairs of colours M-x rowpaint-paint-preset paints with, C-c P 1 to C-c P 9: a list of (DIGIT TEXT GROUND), DIGIT from 1 to 9, TEXT and GROUND each written #RRGGBB, or NIL to leave that colour as the line has it.</td></tr>
+<tr><td><code>*rowpaint-presets*</code></td><td><code>((1 &quot;#ff0000&quot; nil) (2 &quot;#00ff00&quot; nil) (3 ...</code></td><td>a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL</td><td>The numbered pairs of colours M-x rowpaint-paint-preset paints with, C-c P 1 to C-c P 9: a list of (DIGIT TEXT GROUND), DIGIT from 1 to 9, TEXT and GROUND each written #RRGGBB, or NIL to leave that colour as the line has it.</td></tr>
 </tbody></table></div>
 </section>
 </article>

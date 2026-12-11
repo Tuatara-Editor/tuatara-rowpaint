@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.60 and later</small>
+<small>for Tuatara 0.90.62 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -34,18 +34,24 @@ with a pair of colours numbered 1 to 9, without asking anything. As for
 <tr><th>Key</th><th>Text</th><th>Ground</th><th>Looks like</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>C-c P 1</kbd></td><td>#ff0000</td><td>#000000</td><td>red on black</td></tr>
-<tr><td><kbd>C-c P 2</kbd></td><td>#000000</td><td>#ff0000</td><td>black on red</td></tr>
-<tr><td><kbd>C-c P 3</kbd></td><td>#ffff00</td><td>#000000</td><td>yellow on black</td></tr>
-<tr><td><kbd>C-c P 4</kbd></td><td>#000000</td><td>#ffd700</td><td>black on gold</td></tr>
-<tr><td><kbd>C-c P 5</kbd></td><td>#00ff00</td><td>#000000</td><td>green on black</td></tr>
-<tr><td><kbd>C-c P 6</kbd></td><td>#000000</td><td>#00e5ff</td><td>black on cyan</td></tr>
-<tr><td><kbd>C-c P 7</kbd></td><td>#ffffff</td><td>#0000cc</td><td>white on blue</td></tr>
-<tr><td><kbd>C-c P 8</kbd></td><td>#ffffff</td><td>#a000a0</td><td>white on purple</td></tr>
-<tr><td><kbd>C-c P 9</kbd></td><td>#000000</td><td>#c0c0c0</td><td>black on grey</td></tr>
+<tr><td><kbd>C-c P 1</kbd></td><td>#ff0000</td><td>none</td><td>red text</td></tr>
+<tr><td><kbd>C-c P 2</kbd></td><td>#00ff00</td><td>none</td><td>green text</td></tr>
+<tr><td><kbd>C-c P 3</kbd></td><td>#ff9000</td><td>none</td><td>orange text</td></tr>
+<tr><td><kbd>C-c P 4</kbd></td><td>#4d7dff</td><td>none</td><td>blue text</td></tr>
+<tr><td><kbd>C-c P 5</kbd></td><td>#8000ff</td><td>none</td><td>purple text</td></tr>
+<tr><td><kbd>C-c P 6</kbd></td><td>#f3f4f6</td><td>#2c5484</td><td>white on blue</td></tr>
+<tr><td><kbd>C-c P 7</kbd></td><td>#f3f4f6</td><td>#7533bd</td><td>white on violet</td></tr>
+<tr><td><kbd>C-c P 8</kbd></td><td>#000000</td><td>#ffba00</td><td>black on amber</td></tr>
+<tr><td><kbd>C-c P 9</kbd></td><td>#dadada</td><td>#540b0c</td><td>white on rust</td></tr>
 </tbody></table></div>
-<p>Each pair stands at least 3:1 apart in contrast, and each has a ground of its
-own, so it shows on a light theme and a dark one. The command is
+<p>Pairs 1 to 5 have no ground: their text is drawn on the window's own
+ground, the theme's, bright, and made for a dark theme: each stands at least 3:1 from a dark
+ground, but green and orange read poorly on a white one, so with a light theme
+set pairs of your own. Painting a line that
+has no colours with one leaves it on the theme's ground; a line already
+painted with a ground keeps that ground (clear it first with <kbd>C-c P c</kbd> to get
+the theme's back). Each pair stands at least 3:1 apart in contrast. The
+command is
 <code>rowpaint-paint-preset</code>; from <kbd>M-x</kbd> give it the digit as a count, as in
 <kbd>C-u 3 M-x rowpaint-paint-preset</kbd>. A digit with no pair says so and paints
 nothing.</p>
@@ -67,34 +73,63 @@ digit, so that a case's colour code travels with its colours. They are kept
 with its colours: in the state directory, and in a file of colours copied out
 or put beside the file. A digit the file has no pair for uses the setting's.</p>
 <h2 id="the-manager"><span class="num">4.4</span> The manager</h2>
-<p><kbd>C-c P m</kbd> opens the manager. At the top are the file's nine pairs, one row
-each: a sample painted in the pair, its text colour and ground, where the pair
-comes from (this file, the file beside it, the setting, or none) and how many
-lines of the file it paints. On a row:</p>
+<p><kbd>C-c P m</kbd> opens the manager. At the top are the nine pairs of the file you
+came from, one row each: a sample painted in the pair, its text colour and
+ground, where the pair comes from (this file, the file beside it, the setting,
+or none) and how many lines of the file it paints. Under them is a section for
+each file whose colours the state directory keeps. Its heading is its name,
+with the count of its painted lines, and <code>not there now</code> when it is gone. Two
+lines under it say where it was last opened, alone on the first, shortened in
+the middle only when longer than 76 characters (its first name and as many of
+its last names as fit kept, <code>~/…/testdata/milgantic.csv</code>), then its size, its
+painted lines and when its colours last changed on the second. Keys on either
+line act on the file as on its heading. Each has all nine pairs under it, its own or else the setting's, with where they
+come from and how many lines they paint.</p>
+<p>A pair of any file can be marked. On a row:</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Key</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>C-c t</kbd></td><td>Give the pair a text colour of this file's own</td></tr>
-<tr><td><kbd>C-c g</kbd></td><td>Give it a ground of this file's own</td></tr>
-<tr><td><kbd>C-c b</kbd></td><td>Give it both</td></tr>
+<tr><td><kbd>m</kbd></td><td>Mark the pair (<code>&gt;</code>)</td></tr>
+<tr><td><kbd>d</kbd></td><td>Mark it to be set back to the setting's (<code>D</code>)</td></tr>
+<tr><td><kbd>x</kbd></td><td>Set back the pairs marked <code>D</code>, after asking (<code>y</code> or <code>n</code>)</td></tr>
+<tr><td><kbd>D</kbd></td><td>Set back the pairs marked <code>&gt;</code>, or the one on the line, after asking</td></tr>
+<tr><td><kbd>C-c t</kbd></td><td>Give the pairs marked, or the one on the line, a text colour</td></tr>
+<tr><td><kbd>C-c g</kbd></td><td>Give them a ground</td></tr>
+<tr><td><kbd>C-c b</kbd></td><td>Give them both</td></tr>
 <tr><td><kbd>C-c d</kbd></td><td>Take the file's own pair away: the setting's again</td></tr>
 </tbody></table></div>
 <p>Each asks for a colour as <kbd>C-c P p</kbd> does, says when a pair is under 3:1, and
-writes to the state directory alone.</p>
-<p>Under them is a section for each file whose colours the state directory
-keeps: its name, where it was last opened, its size, its painted lines and
-when its colours last changed, with its own pairs under it. On such a line:</p>
+writes to the state directory alone. The marked pairs may be of several files
+at once, and of files that are not open: those are changed in the state
+directory. Changing a pair recolours the lines already painted in its old
+colours, in the new ones: each colour the old pair gave becomes the new
+pair's, or goes when the new pair gives none, and a colour the old pair left
+out stays as the line has it. A line left with no colour is cleared. A line keeps only its colours, so a line you painted
+in the same colours by hand changes too. Pairs changed together, marked or read from a file of pairs, are each worked
+out from the pairs as they were before, so swapping two pairs keeps their
+lines apart. Taking a pair away, with <kbd>C-c d</kbd>, <kbd>x</kbd>
+or <kbd>D</kbd>, paints those lines in the setting's pair instead.</p>
+<p><kbd>C-c e</kbd> (or <kbd>C-c P e</kbd>) with pairs marked writes a file of those pairs alone,
+offered as <code>pairs.rowpaint</code> in the place <code>*copy-out-directory*</code> says. It is
+refused, and says so, when two marked pairs have the same digit and different
+colours. <kbd>C-c P i</kbd> in any file reads such a file: its pairs become that file's
+own, and the lines painted in a pair before are painted in its new colours.</p>
+<p>On a file's line, with none marked:</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Key</th><th>What it does</th></tr>
 </thead>
 <tbody>
 <tr><td><kbd>RET</kbd>, <kbd>C-c o</kbd></td><td>Open the file, where it was last opened</td></tr>
-<tr><td><kbd>C-c e</kbd></td><td>Copy its colours out to a file</td></tr>
+<tr><td><kbd>C-c e</kbd>, <kbd>C-c P e</kbd></td><td>Copy its colours out to a file</td></tr>
 <tr><td><kbd>C-c k</kbd></td><td>Forget its colours, after asking</td></tr>
 </tbody></table></div>
+<p>A file that is no longer where it was last opened is listed after the others,
+with <code>not there now</code> beside its heading. Its colours stay kept. <kbd>C-c P e</kbd> on
+a line writes out the colours of the file that line is in, the file at hand's
+own pairs included.</p>
 <p>A file with no painted lines and no pairs of its own is not listed, even
 when the state directory still holds its journal.</p>
 <p>The manager stays current while it is open: painting, clearing, reading

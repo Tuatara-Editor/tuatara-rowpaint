@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.60 and later</small>
+<small>for Tuatara 0.90.62 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -59,18 +59,29 @@ cannot fill the session with colours of its own. A file in fewer colours is
 shown exactly as written.</p>
 <h2 id="copying-out-and-reading-back"><span class="num">3.3</span> Copying out and reading back</h2>
 <p><kbd>C-c P e</kbd> writes the colours into a file of their own. It asks where in the
-minibuffer each time, and offers <code>rowpaint/exports/</code> in the state directory
-first. A name already taken gets <code>(2)</code> and so on, and nothing is written over.
-You may write it beside the file, as <code>NAME.rowpaint</code>, where it is read as the
-file's colours when the state directory has none. Nothing is written in a
-directory set as evidence (<code>*evidence-directories*</code>), the place a link leads
-to included: that is refused and said.</p>
+minibuffer each time, and offers the file's own directory first, as
+<code>NAME.rowpaint</code> beside the file, where it is read as the file's colours when
+the state directory has none. Where <code>*copy-out-directory*</code> names another place
+(<code>:downloads</code> or a directory), that is offered instead. For a file in an
+evidence directory (<code>*evidence-directories*</code>) it offers your download
+directory, or what <code>*copy-out-evidence-directory*</code> says. A name already taken
+gets <code>(2)</code> and so on, and nothing is written over, with one exception: when
+the name is <code>NAME.rowpaint</code> beside the file and one is there, it asks
+<code>Replace NAME.rowpaint beside the file?</code>. <kbd>y</kbd> writes it over whole, the old or
+the new and never half; <kbd>n</kbd> writes nothing. To share updated colours, export
+again beside the file and answer <kbd>y</kbd>. Nothing is written in a
+directory set as evidence, the place a link leads to included: that is refused
+and said. That holds for the file beside a file of evidence too: it is refused
+at once, without asking.</p>
 <p><kbd>C-c P i</kbd> reads such a file back. When there is a file of colours beside the
 file it is offered first. Only a file of colours for this very file is taken:
 the sum in it must match. The lines it paints are painted, and the others keep
 their colours. Pairs under 3:1 in it are made readable, as for a file beside
 the file. It is read in the background, after any painting you asked for
 before it, and painting you ask for meanwhile follows it.</p>
+<p>A file of pairs alone, written from the manager's marked pairs (chapter 4), is
+read by <kbd>C-c P i</kbd> into any file: its pairs become that file's own, and the
+lines painted in a pair before are painted in its new colours.</p>
 <h2 id="the-files-format"><span class="num">3.4</span> The file's format</h2>
 <p>A file of colours is plain text:</p>
 <pre class="ex"># tuatara-rowpaint 1

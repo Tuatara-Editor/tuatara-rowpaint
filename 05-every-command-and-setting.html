@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.60 and later</small>
+<small>for Tuatara 0.90.62 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -44,19 +44,20 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-c P c</kbd></td><td><code>rowpaint-clear</code></td><td>Take away the colours of the lines the selection touches, or of the line point is on: only of the lines shown, those search filters or folds hide left as they are.</td></tr>
 <tr><td>none</td><td><kbd>C-c P C</kbd></td><td><code>rowpaint-clear-all</code></td><td>Take away the colours of every line of this file, after asking.</td></tr>
-<tr><td>none</td><td><kbd>C-c P e</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (in rowpaint/exports/ of the state directory at first): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each painted line, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>
+<tr><td>none</td><td><kbd>C-c P e</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (beside the file at first, as <strong>COPY-OUT-DIRECTORY</strong> says): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each painted line, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c P i</kbd></td><td><code>rowpaint-import</code></td><td>Read a file of colours, written by M-x rowpaint-export or put beside the file as NAME.rowpaint (offered first when there is one), and paint this file's lines as it says, when it holds the colours of this very file: those it does not name stay as they are.</td></tr>
 <tr><td>none</td><td><kbd>C-c P l</kbd></td><td><code>rowpaint-list</code></td><td>List the painted lines of this file, with their colours and their text, the first <strong>ROWPAINT-LIST-MOST</strong> of them when there are more; l on one goes to it.</td></tr>
 <tr><td>none</td><td><kbd>C-c P m</kbd></td><td><code>rowpaint-manager</code></td><td>Show the rowpaint manager for this file: its nine numbered pairs of colours, each with a sample, its colours, where it comes from and how many lines it paints, to give the file pairs of its own; and every file whose colours the state directory keeps, to open, copy out or forget.</td></tr>
-<tr><td>none</td><td><kbd>C-c b</kbd></td><td><code>rowpaint-manager-both</code></td><td>Give the pair on the current line a text colour and a ground of this file's own, each asked for as #RRGGBB, one left empty to leave it out.</td></tr>
-<tr><td>none</td><td><kbd>C-c d</kbd></td><td><code>rowpaint-manager-drop</code></td><td>Take away this file's own pair on the current line, so that the setting's (<strong>ROWPAINT-PRESETS</strong>) stands again.</td></tr>
-<tr><td>none</td><td><kbd>C-c e</kbd></td><td><code>rowpaint-manager-export</code></td><td>Write the colours of the file the current line is in into a file of their own, asked for in the minibuffer, as M-x rowpaint-export writes them.</td></tr>
+<tr><td>none</td><td><kbd>C-c b</kbd></td><td><code>rowpaint-manager-both</code></td><td>Give the pairs marked, or the pair on the current line, a text colour and a ground of their file's own, each asked for as #RRGGBB, one left empty to leave it out.</td></tr>
+<tr><td>none</td><td><kbd>C-c d</kbd></td><td><code>rowpaint-manager-drop</code></td><td>Take away the file's own pair of the pairs marked, or of the pair on the current line, so that the setting's stands again; the lines painted in the file's own are painted in the setting's.</td></tr>
+<tr><td>none</td><td><kbd>C-c e</kbd></td><td><code>rowpaint-manager-export</code></td><td>Write the pairs marked into a file of pairs alone, which M-x rowpaint-import gives any file as its own; with none marked, the colours of the file the current line is in into a file of their own, as M-x rowpaint-export writes them.</td></tr>
 <tr><td>none</td><td><kbd>C-c k</kbd></td><td><code>rowpaint-manager-forget</code></td><td>Forget the colours of the file the current line is in, after asking: its journal in the state directory is deleted, and nothing else.</td></tr>
-<tr><td>none</td><td><kbd>C-c g</kbd></td><td><code>rowpaint-manager-ground</code></td><td>Give the pair on the current line a ground of this file's own, asked for as #RRGGBB, its text colour as it is.</td></tr>
+<tr><td>none</td><td><kbd>C-c g</kbd></td><td><code>rowpaint-manager-ground</code></td><td>Give the pairs marked, or the pair on the current line, a ground of their file's own, asked for as #RRGGBB, each keeping its text colour.</td></tr>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>rowpaint-manager-open</code></td><td>Open the file the current line is in, where it was last opened, as any file is visited; whether it is still there is looked at in the background.</td></tr>
-<tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>rowpaint-manager-text</code></td><td>Give the pair on the current line a text colour of this file's own, asked for as #RRGGBB, its ground as it is.</td></tr>
+<tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>rowpaint-manager-text</code></td><td>Give the pairs marked, or the pair on the current line, a text colour of their file's own, asked for as #RRGGBB, each keeping its ground.</td></tr>
 <tr><td>none</td><td><kbd>C-c P p</kbd></td><td><code>rowpaint-paint</code></td><td>Paint the lines the selection touches, or the line point is on, with a text colour and a ground of your own, each asked for as #RRGGBB, either left empty to leave that colour as it was.</td></tr>
 <tr><td>none</td><td><kbd>C-c P 1</kbd>, <kbd>C-c P 2</kbd>, <kbd>C-c P 3</kbd></td><td><code>rowpaint-paint-preset</code></td><td>Paint the lines the selection touches, or the line point is on, with the pair of colours of the digit that ran it: C-c P 1 to C-c P 9, or a count before M-x.</td></tr>
+<tr><td>none</td><td><kbd>C-c P t</kbd></td><td><code>rowpaint-toggle</code></td><td>Hide the colours of this buffer's lines, or show them again.</td></tr>
 </tbody></table></div>
 <h2 id="every-setting"><span class="num">5.2</span> Every setting</h2>
 <div class="tablewrap"><table>
@@ -64,7 +65,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*rowpaint-presets*</code></td><td><code>((1 &quot;#ff0000&quot; &quot;#000000&quot;) (2 &quot;#000000&quot; &quot;#...</code></td><td>a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL</td><td>The numbered pairs of colours M-x rowpaint-paint-preset paints with, C-c P 1 to C-c P 9: a list of (DIGIT TEXT GROUND), DIGIT from 1 to 9, TEXT and GROUND each written #RRGGBB, or NIL to leave that colour as the line has it.</td></tr>
+<tr><td><code>*rowpaint-presets*</code></td><td><code>((1 &quot;#ff0000&quot; nil) (2 &quot;#00ff00&quot; nil) (3 ...</code></td><td>a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL</td><td>The numbered pairs of colours M-x rowpaint-paint-preset paints with, C-c P 1 to C-c P 9: a list of (DIGIT TEXT GROUND), DIGIT from 1 to 9, TEXT and GROUND each written #RRGGBB, or NIL to leave that colour as the line has it.</td></tr>
 </tbody></table></div>
 <div class="node end"><span>Previous: <a href="04-numbered-pairs-and-the-manager.html">Numbered pairs and the manager</a></span><span>Up: <a href="index.html">Contents</a></span></div>
 </article>
