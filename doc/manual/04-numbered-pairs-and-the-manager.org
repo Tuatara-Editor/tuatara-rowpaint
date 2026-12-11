@@ -14,18 +14,24 @@ with a pair of colours numbered 1 to 9, without asking anything. As for
 
 | Key       | Text    | Ground  | Looks like      |
 |-----------+---------+---------+-----------------|
-| ~C-c P 1~ | #ff0000 | #000000 | red on black    |
-| ~C-c P 2~ | #000000 | #ff0000 | black on red    |
-| ~C-c P 3~ | #ffff00 | #000000 | yellow on black |
-| ~C-c P 4~ | #000000 | #ffd700 | black on gold   |
-| ~C-c P 5~ | #00ff00 | #000000 | green on black  |
-| ~C-c P 6~ | #000000 | #00e5ff | black on cyan   |
-| ~C-c P 7~ | #ffffff | #0000cc | white on blue   |
-| ~C-c P 8~ | #ffffff | #a000a0 | white on purple |
-| ~C-c P 9~ | #000000 | #c0c0c0 | black on grey   |
+| ~C-c P 1~ | #ff0000 | none    | red text        |
+| ~C-c P 2~ | #00ff00 | none    | green text      |
+| ~C-c P 3~ | #ff9000 | none    | orange text     |
+| ~C-c P 4~ | #4d7dff | none    | blue text       |
+| ~C-c P 5~ | #8000ff | none    | purple text     |
+| ~C-c P 6~ | #f3f4f6 | #2c5484 | white on blue   |
+| ~C-c P 7~ | #f3f4f6 | #7533bd | white on violet |
+| ~C-c P 8~ | #000000 | #ffba00 | black on amber  |
+| ~C-c P 9~ | #dadada | #540b0c | white on rust   |
 
-Each pair stands at least 3:1 apart in contrast, and each has a ground of its
-own, so it shows on a light theme and a dark one. The command is
+Pairs 1 to 5 have no ground: their text is drawn on the window's own
+ground, the theme's, bright, and made for a dark theme: each stands at least 3:1 from a dark
+ground, but green and orange read poorly on a white one, so with a light theme
+set pairs of your own. Painting a line that
+has no colours with one leaves it on the theme's ground; a line already
+painted with a ground keeps that ground (clear it first with ~C-c P c~ to get
+the theme's back). Each pair stands at least 3:1 apart in contrast. The
+command is
 =rowpaint-paint-preset=; from ~M-x~ give it the digit as a count, as in
 ~C-u 3 M-x rowpaint-paint-preset~. A digit with no pair says so and paints
 nothing.
@@ -56,30 +62,62 @@ or put beside the file. A digit the file has no pair for uses the setting's.
 
 ** The manager
 
-~C-c P m~ opens the manager. At the top are the file's nine pairs, one row
-each: a sample painted in the pair, its text colour and ground, where the pair
-comes from (this file, the file beside it, the setting, or none) and how many
-lines of the file it paints. On a row:
+~C-c P m~ opens the manager. At the top are the nine pairs of the file you
+came from, one row each: a sample painted in the pair, its text colour and
+ground, where the pair comes from (this file, the file beside it, the setting,
+or none) and how many lines of the file it paints. Under them is a section for
+each file whose colours the state directory keeps. Its heading is its name,
+with the count of its painted lines, and =not there now= when it is gone. Two
+lines under it say where it was last opened, alone on the first, shortened in
+the middle only when longer than 76 characters (its first name and as many of
+its last names as fit kept, =~/…/testdata/milgantic.csv=), then its size, its
+painted lines and when its colours last changed on the second. Keys on either
+line act on the file as on its heading. Each has all nine pairs under it, its own or else the setting's, with where they
+come from and how many lines they paint.
 
-| Key     | What it does                                       |
-|---------+----------------------------------------------------|
-| ~C-c t~ | Give the pair a text colour of this file's own     |
-| ~C-c g~ | Give it a ground of this file's own                |
-| ~C-c b~ | Give it both                                       |
-| ~C-c d~ | Take the file's own pair away: the setting's again |
+A pair of any file can be marked. On a row:
+
+| Key     | What it does                                                        |
+|---------+---------------------------------------------------------------------|
+| ~m~     | Mark the pair (=>=)                                                 |
+| ~d~     | Mark it to be set back to the setting's (=D=)                       |
+| ~x~     | Set back the pairs marked =D=, after asking (=y= or =n=)            |
+| ~D~     | Set back the pairs marked =>=, or the one on the line, after asking |
+| ~C-c t~ | Give the pairs marked, or the one on the line, a text colour        |
+| ~C-c g~ | Give them a ground                                                  |
+| ~C-c b~ | Give them both                                                      |
+| ~C-c d~ | Take the file's own pair away: the setting's again                  |
 
 Each asks for a colour as ~C-c P p~ does, says when a pair is under 3:1, and
-writes to the state directory alone.
+writes to the state directory alone. The marked pairs may be of several files
+at once, and of files that are not open: those are changed in the state
+directory. Changing a pair recolours the lines already painted in its old
+colours, in the new ones: each colour the old pair gave becomes the new
+pair's, or goes when the new pair gives none, and a colour the old pair left
+out stays as the line has it. A line left with no colour is cleared. A line keeps only its colours, so a line you painted
+in the same colours by hand changes too. Pairs changed together, marked or read from a file of pairs, are each worked
+out from the pairs as they were before, so swapping two pairs keeps their
+lines apart. Taking a pair away, with ~C-c d~, ~x~
+or ~D~, paints those lines in the setting's pair instead.
 
-Under them is a section for each file whose colours the state directory
-keeps: its name, where it was last opened, its size, its painted lines and
-when its colours last changed, with its own pairs under it. On such a line:
+~C-c e~ (or ~C-c P e~) with pairs marked writes a file of those pairs alone,
+offered as =pairs.rowpaint= in the place =*copy-out-directory*= says. It is
+refused, and says so, when two marked pairs have the same digit and different
+colours. ~C-c P i~ in any file reads such a file: its pairs become that file's
+own, and the lines painted in a pair before are painted in its new colours.
 
-| Key            | What it does                              |
-|----------------+-------------------------------------------|
-| ~RET~, ~C-c o~ | Open the file, where it was last opened   |
-| ~C-c e~        | Copy its colours out to a file            |
-| ~C-c k~        | Forget its colours, after asking          |
+On a file's line, with none marked:
+
+| Key                | What it does                            |
+|--------------------+-----------------------------------------|
+| ~RET~, ~C-c o~     | Open the file, where it was last opened |
+| ~C-c e~, ~C-c P e~ | Copy its colours out to a file          |
+| ~C-c k~            | Forget its colours, after asking        |
+
+A file that is no longer where it was last opened is listed after the others,
+with =not there now= beside its heading. Its colours stay kept. ~C-c P e~ on
+a line writes out the colours of the file that line is in, the file at hand's
+own pairs included.
 
 A file with no painted lines and no pairs of its own is not listed, even
 when the state directory still holds its journal.

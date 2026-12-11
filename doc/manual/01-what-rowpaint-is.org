@@ -26,6 +26,7 @@ Every command is under ~C-c P~, in every mode of a file's text:
 | ~C-c P 1~ to ~9~ | Paint them with a numbered pair of colours      |
 | ~C-c P c~        | Clear the lines selected, or this line          |
 | ~C-c P C~        | Take the colours off every line                 |
+| ~C-c P t~        | Hide the colours of this buffer, or show them   |
 | ~C-c P l~        | List the painted lines, go to one               |
 | ~C-c P m~        | The manager: pairs, and every file with colours |
 | ~C-c P e~        | Copy the colours out to a file                  |

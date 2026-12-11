@@ -49,12 +49,20 @@ shown exactly as written.
 ** Copying out and reading back
 
 ~C-c P e~ writes the colours into a file of their own. It asks where in the
-minibuffer each time, and offers =rowpaint/exports/= in the state directory
-first. A name already taken gets =(2)= and so on, and nothing is written over.
-You may write it beside the file, as =NAME.rowpaint=, where it is read as the
-file's colours when the state directory has none. Nothing is written in a
-directory set as evidence (=*evidence-directories*=), the place a link leads
-to included: that is refused and said.
+minibuffer each time, and offers the file's own directory first, as
+=NAME.rowpaint= beside the file, where it is read as the file's colours when
+the state directory has none. Where =*copy-out-directory*= names another place
+(=:downloads= or a directory), that is offered instead. For a file in an
+evidence directory (=*evidence-directories*=) it offers your download
+directory, or what =*copy-out-evidence-directory*= says. A name already taken
+gets =(2)= and so on, and nothing is written over, with one exception: when
+the name is =NAME.rowpaint= beside the file and one is there, it asks
+=Replace NAME.rowpaint beside the file?=. ~y~ writes it over whole, the old or
+the new and never half; ~n~ writes nothing. To share updated colours, export
+again beside the file and answer ~y~. Nothing is written in a
+directory set as evidence, the place a link leads to included: that is refused
+and said. That holds for the file beside a file of evidence too: it is refused
+at once, without asking.
 
 ~C-c P i~ reads such a file back. When there is a file of colours beside the
 file it is offered first. Only a file of colours for this very file is taken:
@@ -62,6 +70,10 @@ the sum in it must match. The lines it paints are painted, and the others keep
 their colours. Pairs under 3:1 in it are made readable, as for a file beside
 the file. It is read in the background, after any painting you asked for
 before it, and painting you ask for meanwhile follows it.
+
+A file of pairs alone, written from the manager's marked pairs (chapter 4), is
+read by ~C-c P i~ into any file: its pairs become that file's own, and the
+lines painted in a pair before are painted in its new colours.
 
 ** The file's format
 

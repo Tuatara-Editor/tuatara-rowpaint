@@ -43,7 +43,9 @@ or NIL.")
   (note nil :documentation "Words about the file of colours beside the file, when it was passed over.")
   (waiting '() :documentation "Work on the file's colours waiting its turn (ROWPAINT-IN-TURN), the first asked
 first.")
-  (busy nil :documentation "True while a piece of work on the file's colours runs in the background."))
+  (busy nil :documentation "True while a piece of work on the file's colours runs in the background.")
+  (on-ready '() :documentation "Commands waiting for the file to be summed and its colours read, each a function of
+the state, the first asked first (ROWPAINT-WHEN-READY)."))
 
 (defun rowpaint-state (buffer)
   "What rowpaint knows of BUFFER's file (ROWPAINT-STATE), or NIL before it is
@@ -90,7 +92,8 @@ has colours kept."
 
 (defun rowpaint-none (state words)
   "Mark STATE as a file that can have no colours, WORDS saying why."
-  (setf (rowpaint-state-status state) :none (rowpaint-state-why state) words))
+  (setf (rowpaint-state-status state) :none (rowpaint-state-why state) words
+        (rowpaint-state-on-ready state) '()))
 
 (defun rowpaint-take-colours (buffer state)
   "Read the colours of STATE, BUFFER's file now summed, in the background, and
@@ -113,6 +116,7 @@ shown, pairs under 3:1 made readable and many colours rounded
                             (rowpaint-state-bad state) bad (rowpaint-state-note state) note
                             (rowpaint-state-counts state) counts (rowpaint-state-status state) :ready)
                       (rowpaint-colours-changed)
+                      (rowpaint-run-on-ready state)
                       (when (eq source :beside)
                         (message "rowpaint: colours of ~a beside the file, ~:d line~:p~
                                   ~:[~;, its colours rounded to 4,096~]~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~
@@ -166,8 +170,6 @@ Returns what rowpaint now knows of it (ROWPAINT-STATE)."
           (let ((path (rowpaint-state-path state)))
             (work-later buffer "looking for colours"
                         (lambda ()
-                          ;; the directories of colours made here, never on the editor's thread
-                          (rowpaint-export-directory)
                           (let ((stamp (path-stamp path :failure nil))
                                 (beside (ignore-errors (path-kind (rowpaint-beside-path path) :follow nil))))
                             (list (and stamp (stamp-size stamp))
@@ -179,7 +181,8 @@ Returns what rowpaint now knows of it (ROWPAINT-STATE)."
                             (destructuring-bind (size beside known indexed) looked
                               (setf (rowpaint-state-size state) (or size 0) (rowpaint-state-beside state) beside)
                               (cond ((null size) (rowpaint-none state (format nil "~a is not there" path)))
-                                    ((or beside known indexed) (rowpaint-sum buffer state))
+                                    ((or beside known indexed (rowpaint-state-on-ready state))
+                                     (rowpaint-sum buffer state))
                                     (t (setf (rowpaint-state-status state) :idle))))))
                         :failed (lambda (words)
                                   (when (eq (rowpaint-state buffer) state) (rowpaint-none state words)))))))
@@ -193,8 +196,10 @@ was saved changed."
 
 (defun rowpaint-showing-p (buffer state)
   "True when BUFFER's lines are painted as STATE says: its colours read, some
-there, and the buffer's text still the file summed."
+there, the buffer's text still the file summed, and the colours not hidden
+\(\\[rowpaint-toggle])."
   (and (rowpaint-state-p state) (eq (rowpaint-state-status state) :ready)
+       (not (buffer-local buffer 'rowpaint-hidden))
        (plusp (hash-table-count (rowpaint-state-table state)))
        (not (buffer-modified-p buffer))))
 

@@ -19,7 +19,9 @@ as it is; a selection paints only the lines shown; garbage per frame.")
 that its sum, and so its colours, are no other test's."
   `(with-test-directory (,directory)
      (let ((*rowpaint-sample* (format nil "~aend of test ~36r~%" *rowpaint-sample*
-                                      (random (expt 36 10) (load-time-value (make-random-state t))))))
+                                      (random (expt 36 10) (load-time-value (make-random-state t)))))
+           ;; the tests' long paths whole under each heading
+           (rowpaint::*rowpaint-detail-most* 1000))
        ,@body)))
 
 (defun rowpaint-test-sum ()
@@ -458,26 +460,33 @@ called with its buffer first; the file's ROWPAINT-STATE after, and what was said
     (values state said)))
 
 (define-test (rowpaint presets-read-well-on-both-grounds)
-  ;; every pair as standard stands at least 3:1 apart, and no two are alike
+  ;; every pair as standard stands at least 3:1 apart, one with no ground of its own 3:1 from the dark Ao ground
+  ;; it is made for, and no two are alike
   (let ((pairs (rowpaint::rowpaint-presets-read
                 (tuatara.runtime::setting-standard-value 'tuatara-user::*rowpaint-presets*))))
     (is = 9 (hash-table-count pairs))
     (loop for digit from 1 to 9
           for (fg . bg) = (gethash digit pairs)
-          do (true (>= (tuatara:contrast-ratio fg bg) 3) "pair ~d: ~,1f:1" digit (tuatara:contrast-ratio fg bg)))
+          do (dolist (ground (list (or bg "#080d15")))
+               (let ((ratio (tuatara:contrast-ratio fg ground)))
+                 (true (>= ratio 3) "pair ~d on ~a: ~,1f:1" digit ground ratio))))
     (is = 9 (length (remove-duplicates (loop for v being the hash-values of pairs collect v) :test #'equal))))
-  (is equal '("#ff0000" . "#000000") (gethash 1 (rowpaint::rowpaint-presets-read tuatara-user::*rowpaint-presets*)))
-  (is equal '("#000000" . "#ff0000") (gethash 2 (rowpaint::rowpaint-presets-read tuatara-user::*rowpaint-presets*))))
+  (is equal '("#ff0000") (gethash 1 (rowpaint::rowpaint-presets-read tuatara-user::*rowpaint-presets*)))
+  (is equal '("#00ff00") (gethash 2 (rowpaint::rowpaint-presets-read tuatara-user::*rowpaint-presets*)))
+  (is equal '("#dadada" . "#540b0c") (gethash 9 (rowpaint::rowpaint-presets-read tuatara-user::*rowpaint-presets*))))
 
 (define-test (rowpaint preset-painted-by-its-key)
   (with-rowpaint-test (dir)
     (let ((path (rowpaint-test-file dir "preset.log")))
+      ;; as standard pair 1 leaves the line's ground, pair 9 gives one
       (multiple-value-bind (state said) (rowpaint-test-keys path "C-c P 1")
-        (is equal '("#ff0000" . "#000000") (gethash 0 (rowpaint::rowpaint-state-table state)) "~a" said))
+        (is equal '("#ff0000") (gethash 0 (rowpaint::rowpaint-state-table state)) "~a" said))
+      (let ((state (rowpaint-test-keys path "C-c P 9")))
+        (is equal '("#dadada" . "#540b0c") (gethash 0 (rowpaint::rowpaint-state-table state))))
       ;; a changed setting: its pair, a colour it leaves out kept as the line had it
       (let ((tuatara-user::*rowpaint-presets* '((1 "#00ff00" nil) (3 nil "#ffffff"))))
         (let ((state (rowpaint-test-keys path "C-c P 1")))
-          (is equal '("#00ff00" . "#000000") (gethash 0 (rowpaint::rowpaint-state-table state))))
+          (is equal '("#00ff00" . "#540b0c") (gethash 0 (rowpaint::rowpaint-state-table state))))
         ;; a digit with no pair: said, nothing painted
         (multiple-value-bind (state said) (rowpaint-test-keys path "C-n C-c P 2")
           (true (search "No pair for 2" said) "~a" said)
@@ -522,7 +531,7 @@ called with its buffer first; the file's ROWPAINT-STATE after, and what was said
       (let ((before (rowpaint-test-directory-state case)))
         (multiple-value-bind (state said) (rowpaint-test-keys path "C-c P 1 C-n C-c P 2")
           (is equal '("#00ff00" . "#000000") (gethash 0 (rowpaint::rowpaint-state-table state)) "~a" said)
-          (is equal '("#000000" . "#ff0000") (gethash 1 (rowpaint::rowpaint-state-table state)))
+          (is equal '("#00ff00") (gethash 1 (rowpaint::rowpaint-state-table state)))
           (is = 1 (rowpaint::rowpaint-state-bad state) "the pair line for 0 passed over and counted"))
         (is equal before (rowpaint-test-directory-state case) "nothing written beside the file")
         ;; the pair written to the state directory with the colours
@@ -985,10 +994,14 @@ ends), each line ended by ENDS; the file's path."
 ;;; The manager kept current
 
 (defun rowpaint-test-listed (manager path)
-  "The heading of the section MANAGER has for the file at PATH among the files whose colours are kept, or NIL."
-  (let ((text (tuatara:buffer-string manager)) (heading (format nil "~a, ~a, " (file-namestring path) path)))
-    (let ((at (search heading text)))
-      (and at (subseq text at (or (position #\Newline text :start at) (length text)))))))
+  "The heading of the section MANAGER has for the file at PATH among the files whose colours are kept, with the
+line under it, or NIL."
+  (let* ((lines (uiop:split-string (tuatara:buffer-string manager) :separator '(#\Newline)))
+         (heading (format nil " ~a (" (file-namestring path)))
+         (detail (format nil "~a, " (tuatara:abbreviated-path path))))
+    (loop for (line next after) on lines
+          when (and next (search heading line) (search detail (format nil "~a, " next)))
+            return (format nil "~a ~a ~a" line next after))))
 
 (defun rowpaint-test-journal-shape (sum path)
   "Journal lines for the file at PATH, whose sum is SUM, in the shape a session leaves them: lines painted, an @
@@ -1201,3 +1214,375 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
         (rowpaint-test-paint buffer state '())
         (is equal '("#ffffff" . "#000000") (gethash 3 (rowpaint::rowpaint-state-table state)))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint export-offered-beside-the-file)
+  ;; the colours are offered beside the file to write out and read back, and in downloads for evidence
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "x/beside.log"))
+           (here (tuatara.io:parent-path path))
+           (downloads (namestring (ensure-directories-exist (merge-pathnames "downloads/" dir))))
+           (offered '()))
+      (sb-int:encapsulate 'tuatara:read-native-path 'offered
+                          (lambda (function prompt &rest arguments)
+                            (declare (ignore function prompt))
+                            (push (getf arguments :initial) offered)
+                            nil))
+      (unwind-protect
+           (with-environment-variable ("XDG_DOWNLOAD_DIR" downloads)
+             (rowpaint-test-keys path "C-c P 1 C-c P e C-c P i")
+             (is equal (list (concatenate 'string here "beside.log.rowpaint") here) (reverse offered))
+             (setf offered '())
+             (let ((evidence tuatara-user:*evidence-directories*))
+               (setf tuatara-user:*evidence-directories* (list here))
+               (unwind-protect (rowpaint-test-keys path "C-c P e")
+                 (setf tuatara-user:*evidence-directories* evidence)))
+             (is equal (list (concatenate 'string downloads "beside.log.rowpaint")) offered))
+        (sb-int:unencapsulate 'tuatara:read-native-path 'offered)))))
+
+(define-test (rowpaint paint-waits-for-the-sum)
+  ;; a pair given before the file is summed is painted once its colours are read, not dropped
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "w/first.log")) (state nil) (said ""))
+      (with-messages-said (messages)
+        (run-keys (list (lambda ()
+                          (let ((buffer (tuatara:current-buffer)))
+                            (setf state (rowpaint::rowpaint-current-state buffer))
+                            (rowpaint-test-settle (lambda () (member (rowpaint::rowpaint-state-status state)
+                                                                     '(:idle :ready :none))))))
+                        "C-c P 1"
+                        (lambda ()
+                          (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status state)))))
+                        (lambda () (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                                                     (rowpaint::rowpaint-journal-path
+                                                                      (rowpaint::rowpaint-state-sum state)))))))
+                  :file path :width 120 :height 30)
+        (setf said (messages)))
+      (true (search "done once its colours are read" said) "~a" said)
+      (true (gethash 0 (rowpaint::rowpaint-state-table state)) "~a" said))))
+
+(define-test (rowpaint export-in-the-manager)
+  ;; C-c P e in the manager writes out the colours of the file the current line is in
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "g/managed.log"))
+           (offered '()))
+      (sb-int:encapsulate 'tuatara:read-native-path 'offered
+                          (lambda (function prompt &rest arguments)
+                            (declare (ignore function prompt))
+                            (push (getf arguments :initial) offered)
+                            nil))
+      (unwind-protect
+           (multiple-value-bind (manager state said)
+               (rowpaint-test-manager path (list "C-c P e")
+                                      :before (lambda (buffer)
+                                                (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
+                                                                     '((0 "#ffffff" "#000000")))))
+             (declare (ignore state))
+             (is equal (list (concatenate 'string (tuatara.io:parent-path path) "managed.log.rowpaint")) offered
+                 "~a" said)
+             (tuatara.buffer:kill-buffer manager))
+        (sb-int:unencapsulate 'tuatara:read-native-path 'offered)))))
+
+(define-test (rowpaint manager-says-a-file-is-gone)
+  ;; a file whose colours are kept but which is no longer where it was is listed last, said to be gone
+  (with-rowpaint-test (dir)
+    (let ((gone (rowpaint-test-file dir "n/aaa-gone.log"))
+          (here (rowpaint-test-file dir "n/here.log" (format nil "here~%"))))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit gone)
+        (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+        (tuatara.buffer:kill-buffer buffer))
+      (delete-file gone)
+      (multiple-value-bind (manager state said)
+          (rowpaint-test-manager here '()
+                                 :before (lambda (buffer)
+                                           (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
+                                                                '((0 "#000000" "#ffffff")))))
+        (declare (ignore state said))
+        (let* ((text (tuatara.buffer:buffer-string manager))
+               (gone-at (search "aaa-gone.log (" text))
+               (here-at (search "here.log (" text)))
+          (true (and gone-at here-at (< here-at gone-at)) "~a" text)
+          (true (search "not there now" text :start2 (or gone-at 0)) "~a" text))
+        (tuatara.buffer:kill-buffer manager)))))
+
+(defmacro with-rowpaint-presets ((value) &body body)
+  "Run BODY with *ROWPAINT-PRESETS* set to VALUE for every thread, the work in the background included, set back
+after."
+  (let ((old (gensym)))
+    `(let ((,old tuatara-user::*rowpaint-presets*))
+       (unwind-protect (progn (setf tuatara-user::*rowpaint-presets* ,value) ,@body)
+         (setf tuatara-user::*rowpaint-presets* ,old)))))
+
+(defun rowpaint-test-kept (text)
+  "The colours and own pairs kept in the state directory for the file whose text is TEXT, as two values."
+  (multiple-value-bind (table bad pairs)
+      (rowpaint::rowpaint-replay
+       (tuatara:state-journal-lines
+        (rowpaint::rowpaint-journal-path (tuatara:octets-sha256 (tuatara:string-octets text)))))
+    (declare (ignore bad))
+    (values table pairs)))
+
+(define-test (rowpaint manager-changes-marked-pairs-of-several-files)
+  ;; pair 1 of the file at hand and pair 4 of a file not open, marked, take one pair at once, their lines recoloured
+  (with-rowpaint-test (dir)
+    (with-rowpaint-presets ('((1 "#ff0000" "#000000") (4 "#000000" "#ffd700")))
+      (let* ((other-text (concatenate 'string *rowpaint-sample* "other"))
+             (other (rowpaint-test-file dir "k/other.log" other-text))
+             (here (rowpaint-test-file dir "k/here.log"))
+             (sum (tuatara:octets-sha256 (tuatara:string-octets other-text)))
+             (marked "") (setting ""))
+        (multiple-value-bind (buffer state) (rowpaint-test-visit other)
+          (rowpaint-test-paint buffer state '((0 "#000000" "#ffd700") (1 "#ffffff" "#000000")))
+          (tuatara.buffer:kill-buffer buffer))
+        (multiple-value-bind (manager state said)
+            (rowpaint-test-manager here
+                                   (list (lambda (manager) (rowpaint-test-manager-go manager :here 1)) "m"
+                                         (lambda (manager) (rowpaint-test-manager-go manager sum 4)) "m"
+                                         (lambda (manager)
+                                           (setf marked (rowpaint-test-manager-line manager :here 1)
+                                                 setting (rowpaint-test-manager-line manager sum 4)))
+                                         "C-c b # 1 1 1 1 1 1 RET # 2 2 2 2 2 2 RET")
+                                   :before (lambda (buffer)
+                                             (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
+                                                                  '((0 "#ff0000" "#000000")))))
+          (true (search ">" marked) "~a" marked)
+          ;; every file shows its nine pairs, the setting's among them
+          (true (search "#ffd700" setting) "~a" setting)
+          (is equal '("#111111" . "#222222") (gethash 1 (rowpaint::rowpaint-state-pairs state)) "~a" said)
+          (is equal '("#111111" . "#222222") (gethash 0 (rowpaint::rowpaint-state-table state)))
+          (tuatara.buffer:kill-buffer manager))
+        (multiple-value-bind (table pairs) (rowpaint-test-kept other-text)
+          (is equal '("#111111" . "#222222") (gethash 4 pairs))
+          (is equal '("#111111" . "#222222") (gethash 0 table))
+          (is equal '("#ffffff" . "#000000") (gethash 1 table)))))))
+
+(define-test (rowpaint manager-sets-pairs-back-marked-for-deletion)
+  ;; d then x sets the pair back to the setting's after asking, its lines painted in the setting's pair
+  (with-rowpaint-test (dir)
+    (with-rowpaint-presets ('((1 "#ff0000" "#000000")))
+      (let ((path (rowpaint-test-file dir "r/reset.log")))
+        (multiple-value-bind (manager state)
+            (rowpaint-test-manager path
+                                   (list (lambda (manager) (rowpaint-test-manager-go manager :here 1)) "d" "x" "y")
+                                   :before (lambda (buffer)
+                                             (let ((state (rowpaint::rowpaint-state buffer)))
+                                               (rowpaint::rowpaint-give-pair buffer state 1 "#00ff00" "#000000")
+                                               (rowpaint-test-paint buffer state '((0 "#00ff00" "#000000"))))))
+          (false (gethash 1 (rowpaint::rowpaint-state-pairs state)))
+          (is equal '("#ff0000" . "#000000") (gethash 0 (rowpaint::rowpaint-state-table state)))
+          (false (search "D" (subseq (rowpaint-test-manager-line manager :here 1) 0 2)))
+          (tuatara.buffer:kill-buffer manager))))))
+
+(define-test (rowpaint marked-pairs-written-out-and-read-into-another-file)
+  ;; the pairs marked are written out alone, and read into another file as its own, its lines recoloured
+  (with-rowpaint-test (dir)
+    (with-rowpaint-presets ('((3 "#ffffff" "#000000")))
+      (let ((from (rowpaint-test-file dir "p/from.log"))
+            (into (rowpaint-test-file dir "p/into.log" (concatenate 'string *rowpaint-sample* "into")))
+            (out (namestring (merge-pathnames "p/pairs.rowpaint" dir))))
+        (sb-int:encapsulate 'tuatara:read-native-path 'answer
+                            (lambda (function prompt &rest arguments)
+                              (declare (ignore function prompt arguments))
+                              out))
+        (unwind-protect
+             (let ((manager (rowpaint-test-manager from
+                                                   (list (lambda (manager) (rowpaint-test-manager-go manager :here 3))
+                                                         "m" "C-c e")
+                                                   :before (lambda (buffer)
+                                                             (rowpaint::rowpaint-give-pair
+                                                              buffer (rowpaint::rowpaint-state buffer) 3
+                                                              "#123456" "#fedcba")))))
+               (tuatara.buffer:kill-buffer manager))
+          (sb-int:unencapsulate 'tuatara:read-native-path 'answer))
+        (multiple-value-bind (kind table bad pairs) (rowpaint::rowpaint-read-file out)
+          (is eq :pairs kind)
+          (is = 0 (hash-table-count table))
+          (is = 0 bad)
+          (is equal '("#123456" . "#fedcba") (gethash 3 pairs)))
+        (multiple-value-bind (buffer state) (rowpaint-test-visit into)
+          (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+          (let ((said (rowpaint-test-import buffer state out)))
+            (is equal '("#123456" . "#fedcba") (gethash 3 (rowpaint::rowpaint-state-pairs state)) "~a" said)
+            (is equal '("#123456" . "#fedcba") (gethash 0 (rowpaint::rowpaint-state-table state)) "~a" said))
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (rowpaint toggle-hides-and-shows-the-colours)
+  ;; C-c P t hides the colours of the buffer, kept as they are, and shows them again; painting shows them too
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "t/toggled.log")) (shown '()))
+      (rowpaint-test-keys path (list "C-c P 1"
+                                     (lambda ()
+                                       (let ((buffer (tuatara:current-buffer)))
+                                         (push (rowpaint::rowpaint-showing-p buffer (rowpaint::rowpaint-state buffer))
+                                               shown)))
+                                     "C-c P t"
+                                     (lambda ()
+                                       (let ((buffer (tuatara:current-buffer)))
+                                         (push (rowpaint::rowpaint-showing-p buffer (rowpaint::rowpaint-state buffer))
+                                               shown)
+                                         (push (hash-table-count (rowpaint::rowpaint-state-table
+                                                                  (rowpaint::rowpaint-state buffer)))
+                                               shown)))
+                                     "C-c P t"
+                                     (lambda ()
+                                       (let ((buffer (tuatara:current-buffer)))
+                                         (push (rowpaint::rowpaint-showing-p buffer (rowpaint::rowpaint-state buffer))
+                                               shown)))
+                                     "C-c P t" "C-c P 2"
+                                     (lambda ()
+                                       (let ((buffer (tuatara:current-buffer)))
+                                         (push (rowpaint::rowpaint-showing-p buffer (rowpaint::rowpaint-state buffer))
+                                               shown)))))
+      (destructuring-bind (first hidden kept again painted) (reverse shown)
+        (true first)
+        (false hidden)
+        (is = 1 kept)
+        (true again)
+        (true painted)))))
+
+(define-test (rowpaint export-replaces-the-file-beside-after-asking)
+  ;; exporting onto the file of colours beside the file asks first: n leaves it, y writes the colours over it
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "b/shared.log"))
+           (beside (rowpaint::rowpaint-beside-path path)))
+      (rowpaint-test-file dir "b/shared.log.rowpaint"
+                          (format nil "# tuatara-rowpaint 1~%# sha256 ~a~%+~c1~c#00ff00~c#000000~%"
+                                  (rowpaint-test-sum) #\Tab #\Tab #\Tab))
+      (sb-int:encapsulate 'tuatara:read-native-path 'beside
+                          (lambda (function prompt &rest arguments)
+                            (declare (ignore function prompt arguments))
+                            beside))
+      (unwind-protect
+           (progn
+             (rowpaint-test-keys path "j C-c P 1 C-c P e n")
+             (is = 1 (hash-table-count (nth-value 1 (rowpaint::rowpaint-read-file beside))) "left as it was")
+             (rowpaint-test-keys path (list "C-c P e y" (lambda () (rowpaint-test-settle))))
+             (is = 2 (hash-table-count (nth-value 1 (rowpaint::rowpaint-read-file beside))) "written over")
+             (false (probe-file (concatenate 'string (namestring dir) "b/shared.log (2).rowpaint"))))
+        (sb-int:unencapsulate 'tuatara:read-native-path 'beside)))))
+
+(define-test (rowpaint recolour-takes-the-old-pairs-colours-away)
+  ;; a colour the old pair gave is the new pair's, or gone when it gives none; the line's own colours stay
+  (flet ((recoloured (old new had) (funcall (rowpaint::rowpaint-recolour (list (cons old new))) had)))
+    (is equal '("#00ff00") (recoloured '("#111111" . "#90ee90") '("#00ff00") '("#111111" . "#90ee90")))
+    (is equal '("#00ff00" . "#000000") (recoloured '("#111111") '("#00ff00") '("#111111" . "#000000")))
+    (is equal '("#ffffff" . "#0000cc") (recoloured '("#111111" . "#90ee90") '("#ffffff" . "#0000cc")
+                                                   '("#111111" . "#90ee90")))
+    (false (recoloured '(nil . "#90ee90") '() '(nil . "#90ee90")))
+    (is equal '("#222222" . "#333333") (recoloured '("#111111" . "#90ee90") '("#00ff00") '("#222222" . "#333333")))))
+
+(define-test (rowpaint clear-of-many-lines-not-refused)
+  ;; clearing a selection of more lines than one command paints is done, in the background past the lines done at
+  ;; once, and only the painted lines are looked at
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "c/many.log" (format nil "~{l~d~%~}" (loop for i below 40 collect i))))
+          (rowpaint::*rowpaint-most-lines* 10)
+          (rowpaint::*rowpaint-now-most* 2))
+      (multiple-value-bind (state said)
+          (rowpaint-test-keys path "C-c P c"
+                              :before (lambda (buffer)
+                                        (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
+                                                             '((1 "#ffffff" "#000000") (20 "#ffffff" "#000000")
+                                                               (30 "#ffffff" "#000000")))
+                                        (rowpaint-test-select buffer 0 39)))
+        (false (search "nothing done" said) "~a" said)
+        (is = 0 (hash-table-count (rowpaint::rowpaint-state-table state)) "~a" said)))))
+
+(define-test (rowpaint pairs-given-at-once-swap-cleanly)
+  ;; pairs given in one batch are each recoloured from the colours before the batch: a swap stays a swap
+  (let ((table (make-hash-table)) (pairs (make-hash-table)))
+    (setf (gethash 0 table) '("#aaaaaa" . "#000000") (gethash 1 table) '("#bbbbbb" . "#000000")
+          (gethash 1 pairs) '("#aaaaaa" . "#000000") (gethash 2 pairs) '("#bbbbbb" . "#000000"))
+    (rowpaint::rowpaint-give-pairs table pairs '((1 . ("#bbbbbb" . "#000000")) (2 . ("#aaaaaa" . "#000000"))))
+    (is equal '("#bbbbbb" . "#000000") (gethash 0 table))
+    (is equal '("#aaaaaa" . "#000000") (gethash 1 table))))
+
+(define-test (rowpaint queued-command-dropped-when-the-buffer-changed)
+  ;; a command waiting for the file's sum is not run when the buffer was changed meanwhile, and said so
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "q/queued.log"))
+           (buffer (tuatara.io:visit-file path))
+           (state (rowpaint::rowpaint-current-state buffer))
+           (ran nil) (said ""))
+      (rowpaint-test-settle (lambda () (member (rowpaint::rowpaint-state-status state) '(:idle :ready :none))))
+      (with-messages-said (messages)
+        (tuatara.command:with-buffer-current (buffer)
+          (rowpaint::rowpaint-when-ready buffer (lambda (state) (declare (ignore state)) (setf ran t)))
+          (tuatara.buffer:buffer-insert buffer 0 "x")
+          (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status state)))))
+        (setf said (messages)))
+      (false ran "~a" said)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (rowpaint manager-changes-to-a-closed-file-one-after-another)
+  ;; two changes asked at once of a file not open are both kept, each made on what the other left
+  (with-rowpaint-test (dir)
+    (with-rowpaint-presets ('((1 "#ff0000" nil)))
+      (let* ((text (concatenate 'string *rowpaint-sample* "closed"))
+             (closed (rowpaint-test-file dir "z/closed.log" text))
+             (here (rowpaint-test-file dir "z/here.log"))
+             (sum (tuatara:octets-sha256 (tuatara:string-octets text))))
+        (multiple-value-bind (buffer state) (rowpaint-test-visit closed)
+          (rowpaint-test-paint buffer state '((0 "#ff0000" nil)))
+          (tuatara.buffer:kill-buffer buffer))
+        (let ((manager (rowpaint-test-manager
+                        here
+                        (list (lambda (manager)
+                                (rowpaint::rowpaint-manager-change manager (list (list sum 1))
+                                                                   (lambda (pair) (cons "#111111" (cdr pair))))
+                                (rowpaint::rowpaint-manager-change manager (list (list sum 1))
+                                                                   (lambda (pair) (cons (car pair) "#222222"))))
+                              (lambda (manager) (declare (ignore manager)) (rowpaint-test-settle))))))
+          (tuatara.buffer:kill-buffer manager))
+        (multiple-value-bind (table pairs) (rowpaint-test-kept text)
+          (is equal '("#111111" . "#222222") (gethash 1 pairs))
+          ;; the text colour the pair gave is the new one's; the ground it left out stays as the line had it
+          (is equal '("#111111") (gethash 0 table)))))))
+
+(define-test (rowpaint export-beside-in-evidence-not-asked)
+  ;; the file of colours beside a file in evidence is not offered to be written over: refused at once, said
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "e/held.log"))
+           (beside (rowpaint::rowpaint-beside-path path))
+           (asked nil))
+      (rowpaint-test-file dir "e/held.log.rowpaint"
+                          (format nil "# tuatara-rowpaint 1~%# sha256 ~a~%+~c1~c#00ff00~c#000000~%"
+                                  (rowpaint-test-sum) #\Tab #\Tab #\Tab))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (let ((evidence tuatara-user:*evidence-directories*))
+          (setf tuatara-user:*evidence-directories* (list (tuatara.io:parent-path path)))
+          (sb-int:encapsulate 'tuatara:y-or-n-p* 'asked (lambda (function &rest arguments)
+                                                          (declare (ignore function arguments))
+                                                          (setf asked t) nil))
+          (unwind-protect
+               (let ((said (with-messages-said (messages)
+                             (tuatara.command:with-buffer-current (buffer)
+                               (rowpaint::rowpaint-export-later buffer state beside))
+                             (messages))))
+                 (false asked)
+                 (true (search "evidence" said) "~a" said))
+            (sb-int:unencapsulate 'tuatara:y-or-n-p* 'asked)
+            (setf tuatara-user:*evidence-directories* evidence)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint manager-heading-names-the-file-detail-under-it)
+  ;; a file's heading is its name; where it is, its size, its lines and when they changed are on the line under
+  ;; it, a long path shortened in the middle, the file's own name kept
+  (is string= "/a/b/c.log" (rowpaint::rowpaint-short-path "/a/b/c.log" 40))
+  (is string= "/…/dd/eeee.log" (rowpaint::rowpaint-short-path "/aaaa/bbbb/cccc/dd/eeee.log" 15))
+  (is string= "/…/eeee.log" (rowpaint::rowpaint-short-path "/aaaa/bbbb/cccc/dd/eeee.log" 10))
+  (with-rowpaint-test (dir)
+    (let* ((other-text (concatenate 'string *rowpaint-sample* "detail"))
+           (other (rowpaint-test-file dir "d/listed.log" other-text))
+           (here (rowpaint-test-file dir "d/here.log")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit other)
+        (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+        (tuatara.buffer:kill-buffer buffer))
+      (let* ((manager (rowpaint-test-manager here '()))
+             (lines (uiop:split-string (tuatara.buffer:buffer-string manager) :separator '(#\Newline)))
+             (at (position-if (lambda (line) (search "▾ listed.log (9)" line)) lines)))
+        (true at "~{~a~%~}" lines)
+        ;; the path on a line of its own, the rest on the next
+        (true (search "listed.log" (nth (1+ at) lines)) "~a" (nth (1+ at) lines))
+        (true (search "1 painted line, changed" (nth (+ 2 at) lines)) "~a" (nth (+ 2 at) lines))
+        (false (search "painted line" (nth at lines)))
+        (tuatara.buffer:kill-buffer manager)))))

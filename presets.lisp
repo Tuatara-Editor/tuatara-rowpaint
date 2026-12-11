@@ -9,16 +9,17 @@
 (in-package #:rowpaint)
 
 (define-package-setting *rowpaint-presets*
-    '((1 "#ff0000" "#000000") (2 "#000000" "#ff0000") (3 "#ffff00" "#000000") (4 "#000000" "#ffd700")
-      (5 "#00ff00" "#000000") (6 "#000000" "#00e5ff") (7 "#ffffff" "#0000cc") (8 "#ffffff" "#a000a0")
-      (9 "#000000" "#c0c0c0"))
+    '((1 "#ff0000" nil) (2 "#00ff00" nil) (3 "#ff9000" nil) (4 "#4d7dff" nil) (5 "#8000ff" nil)
+      (6 "#f3f4f6" "#2c5484") (7 "#f3f4f6" "#7533bd") (8 "#000000" "#ffba00") (9 "#dadada" "#540b0c"))
   "The numbered pairs of colours \\[rowpaint-paint-preset] paints with, C-c P 1
 to C-c P 9: a list of (DIGIT TEXT GROUND), DIGIT from 1 to 9, TEXT and GROUND
 each written #RRGGBB, or NIL to leave that colour as the line has it. A digit
 not in the list has no pair. A file's own pair for a digit (\\[rowpaint-manager])
-is used in place of this one. As standard: red on black, black on red, yellow
-on black, black on gold, green on black, black on cyan, white on blue, white on
-purple and black on grey, each at least 3:1 apart in contrast."
+is used in place of this one. As standard: bright red, green, orange, blue
+and purple text on the window's own ground, made for a dark theme, each at
+least 3:1 from a dark ground (green and orange read poorly on a white one);
+then, from the Ao theme, white on blue, white on violet, black on amber, and
+white on rust."
   :values "a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL")
 
 (defun rowpaint-digit-p (object)
@@ -57,19 +58,24 @@ wrong is used for no pair at all."
   (let ((faults (nth-value 1 (rowpaint-presets-read *rowpaint-presets*))))
     (and faults (format nil "*rowpaint-presets* is not used: ~{~a~^; ~}" faults))))
 
-(defun rowpaint-pair (state digit)
-  "The pair of colours DIGIT paints with for the file of STATE, (FG . BG), as
-three values: the pair, or NIL when there is none; where it comes from, :FILE
-for the file's own or :SETTING for *ROWPAINT-PRESETS*; and, when the setting is
-wrong, the words saying so, the pair then NIL."
-  (let ((own (and (rowpaint-state-p state) (rowpaint-state-pairs state)
-                  (gethash digit (rowpaint-state-pairs state)))))
+(defun rowpaint-pairs-pair (pairs digit)
+  "The pair of colours DIGIT paints with for a file whose own pairs are PAIRS (a
+table from each digit to (FG . BG), or NIL), (FG . BG), as three values: the
+pair, or NIL when there is none; where it comes from, :FILE for the file's own
+or :SETTING for *ROWPAINT-PRESETS*; and, when the setting is wrong, the words
+saying so, the pair then NIL."
+  (let ((own (and pairs (gethash digit pairs))))
     (if own
         (values own :file nil)
         (let ((fault (rowpaint-presets-fault)))
           (if fault
               (values nil :setting fault)
               (values (gethash digit (rowpaint-presets-read *rowpaint-presets*)) :setting nil))))))
+
+(defun rowpaint-pair (state digit)
+  "The pair of colours DIGIT paints with for the file of STATE, as
+ROWPAINT-PAIRS-PAIR gives it for the file's own pairs."
+  (rowpaint-pairs-pair (and (rowpaint-state-p state) (rowpaint-state-pairs state)) digit))
 
 (defun rowpaint-command-digit ()
   "The digit the command running now was asked for: the last key that ran it

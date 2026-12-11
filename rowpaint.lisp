@@ -1,6 +1,6 @@
 ;;;; rowpaint.lisp --- The rowpaint package: lines of a file painted in colours of your own, kept by its sum.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-;;;; Needs: Tuatara 0.90.60
+;;;; Needs: Tuatara 0.90.62
 ;;;;
 ;;;; A package, not part of the editor: loaded by (load-package "rowpaint") in
 ;;;; the init file.

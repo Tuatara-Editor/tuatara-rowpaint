@@ -55,15 +55,6 @@ it without asking the file system again."
   "The path of the journal of the colours of the file whose SHA-256 sum is SUM."
   (path-join (rowpaint-directory) sum))
 
-(defvar *rowpaint-export-directory* nil
-  "The directory files of colours are copied out to at first, once found (ROWPAINT-EXPORT-DIRECTORY).")
-
-(defun rowpaint-export-directory ()
-  "The directory files of colours are copied out to at first, apart from the
-journals, for you alone, in the state directory: made the first time, in the
-background as a file is looked at, then kept."
-  (or *rowpaint-export-directory* (setf *rowpaint-export-directory* (private-state-directory "rowpaint/exports/"))))
-
 (defun rowpaint-table-copy (table &optional synchronized)
   "A copy of TABLE, a file's colours or its pairs, for work in the background
 to read or change while the original is shown: SYNCHRONIZED for one other
@@ -191,21 +182,84 @@ of its own pairs and a line painting each line."
 
 (defun rowpaint-read-file (path)
   "What the file of colours at PATH holds, read as data (READ-COPIED-OUT-FILE):
-the SHA-256 sum of the file it is for, a table of its colours, how many of its
-lines made no sense and a table of its own pairs of colours by digit. NIL and
-the words saying why when it is not there, is a symbolic link or no regular
-file, holds more than *ROWPAINT-FILE-MOST* octets or *ROWPAINT-FILE-LINES-MOST*
-lines, or is not a file of colours: no heading, or no sum. Reads the whole
-file, so it is called in the background."
+the SHA-256 sum of the file it is for, or :PAIRS for a file of pairs alone
+\(ROWPAINT-PAIRS-TEXT); a table of its colours, empty for a file of pairs; how
+many of its lines made no sense; and a table of its own pairs of colours by
+digit. NIL and the words saying why when it is not there, is a symbolic link
+or no regular file, holds more than *ROWPAINT-FILE-MOST* octets or
+*ROWPAINT-FILE-LINES-MOST* lines, or is not a file of colours: no heading, or
+neither a sum nor pairs alone. Reads the whole file, so it is called in the
+background."
   (multiple-value-bind (fields lines)
       (read-copied-out-file path *rowpaint-file-heading* :most-octets *rowpaint-file-most*
                                                         :most-lines *rowpaint-file-lines-most*)
-    (let ((sum (cdr (assoc "sha256" fields :test #'string=))))
+    (let ((sum (cdr (assoc "sha256" fields :test #'string=)))
+          (kind (cdr (assoc "kind" fields :test #'string=))))
       (cond ((null fields)
              (values nil (if (stringp lines) lines (format nil "~a is not a file of colours" (native-file-name path)))))
+            ((equal kind "pairs")
+             (multiple-value-bind (table bad pairs) (rowpaint-replay lines)
+               (values :pairs (make-hash-table) (+ bad (hash-table-count table)) pairs)))
             ((not (sha256-hex-p sum)) (values nil (format nil "~a is not a file of colours" (native-file-name path))))
             (t (multiple-value-bind (table bad pairs) (rowpaint-replay lines)
                  (values sum table bad pairs)))))))
+
+(defun rowpaint-pairs-text (pairs)
+  "The text of a file of pairs of colours alone, PAIRS a table from each digit
+to (FG . BG) (COPIED-OUT-TEXT): the heading, a line saying it holds pairs
+alone, then a line giving each pair. Read into any file by \\[rowpaint-import],
+each pair given to that file as its own."
+  (copied-out-text *rowpaint-file-heading* (list (cons "kind" "pairs")) (rowpaint-table-lines (make-hash-table) pairs)))
+
+(defun rowpaint-recolour (mappings)
+  "A function of a line's colours (FG . BG), for ROWPAINT-CHANGE-TABLE, giving
+a line painted in a pair the colours of the pair that takes its place:
+MAPPINGS is a list of (OLD . NEW), each a pair of colours, the first whose
+OLD the line is painted in counting. A line is painted in OLD when it has
+each colour OLD gives. Each colour OLD gave becomes NEW's, or goes when NEW
+gives none; a colour OLD left out stays as the line has it. A line left with
+no colour is cleared (NIL). Every other line is left as it is. Complexity:
+O(MAPPINGS) a line."
+  (lambda (had)
+    (let ((mapping (and had
+                        (find-if (lambda (mapping)
+                                   (let ((old (car mapping)))
+                                     (and (or (car old) (cdr old))
+                                          (or (null (car old)) (equal (car had) (car old)))
+                                          (or (null (cdr old)) (equal (cdr had) (cdr old))))))
+                                 mappings))))
+      (if mapping
+          (destructuring-bind (old . new) mapping
+            (let ((fg (if (car old) (car new) (car had)))
+                  (bg (if (cdr old) (cdr new) (cdr had))))
+              (and (or fg bg) (cons fg bg))))
+          had))))
+
+(defun rowpaint-give-pairs (table pairs changes)
+  "Give a file whose colours are TABLE and whose own pairs are PAIRS (as
+ROWPAINT-REPLAY gives them, both changed in place) the pairs CHANGES say:
+each (DIGIT . OWN), OWN the file's own pair for DIGIT, (FG . BG), or NIL to
+take it away so that *ROWPAINT-PRESETS*' stands. The lines painted in a
+pair a digit gave before are painted in the one it gives after, every
+change worked out from the pairs as they were before any of them, in one
+pass (ROWPAINT-RECOLOUR), so that pairs swapped stay apart. Two values: the
+journal's lines for what changed, and how many lines changed. Complexity:
+O(TABLE x CHANGES)."
+  (let ((journal '()) (mappings '()))
+    (let ((olds (loop for (digit) in changes collect (rowpaint-pairs-pair pairs digit))))
+      (loop for (digit . own) in changes
+            for old in olds
+            unless (equal own (gethash digit pairs))
+              do (if own (setf (gethash digit pairs) own) (remhash digit pairs))
+                 (push (rowpaint-pair-line digit (car own) (cdr own)) journal)
+                 (let ((new (rowpaint-pairs-pair pairs digit)))
+                   (when (and old new (not (equal old new)))
+                     (push (cons old new) mappings)))))
+    (if mappings
+        (multiple-value-bind (lines count)
+            (rowpaint-change-table table :all (rowpaint-recolour (nreverse mappings)))
+          (values (append (nreverse journal) lines) count))
+        (values (nreverse journal) 0))))
 
 (defun rowpaint-round-colour (colour)
   "COLOUR, #rrggbb, its red, green and blue each rounded to the nearest of
@@ -294,15 +348,28 @@ that leaves a line as it is gives no line."
         else
           when had collect (rowpaint-clear-line line)))
 
-(defun rowpaint-change-table (table lines colours)
+(defun rowpaint-in-lines-p (line ranges)
+  "True when LINE is in RANGES, a vector of ranges (FIRST . LAST) in order,
+apart. Complexity: O(log RANGES)."
+  (let ((low 0) (high (length ranges)))
+    (loop while (< low high)
+          do (let* ((mid (floor (+ low high) 2)) (range (aref ranges mid)))
+               (cond ((< line (car range)) (setf high mid))
+                     ((> line (cdr range)) (setf low (1+ mid)))
+                     (t (return-from rowpaint-in-lines-p t)))))
+    nil))
+
+(defun rowpaint-change-table (table lines colours &optional painted-only)
   "Change TABLE, a file's colours (ROWPAINT-REPLAY), in place: each of LINES,
-a list of lines (from 0) and of ranges (FIRST . LAST) of them, or :ALL for
-every line TABLE paints, gets the colours COLOURS, a function of the line's
-colours (FG . BG) or NIL, gives: a pair (FG . BG), or NIL to take its colours
-away. Four values: the journal's lines for the lines that changed, how many
-changed, a table from each pair to how many more lines it paints (fewer when
-below 0), and the pairs the lines are painted in after. Complexity: O(LINES),
-or O(TABLE) for :ALL."
+a list of lines (from 0) and of ranges (FIRST . LAST) of them in order, or
+:ALL for every line TABLE paints, gets the colours COLOURS, a function of the
+line's colours (FG . BG) or NIL, gives: a pair (FG . BG), or NIL to take its
+colours away. With PAINTED-ONLY, COLOURS changes no line not painted, so the
+painted lines alone are looked at when they are fewer than LINES. Four
+values: the journal's lines for the lines that changed, how many changed, a
+table from each pair to how many more lines it paints (fewer when below 0),
+and the pairs the lines are painted in after. Complexity: O(LINES), O(TABLE
+log ranges) when that is less with PAINTED-ONLY, or O(TABLE) for :ALL."
   (let ((journal '()) (count 0) (deltas (make-hash-table :test 'equal)) (pairs (make-hash-table :test 'equal)))
     (flet ((change (line)
              (let* ((had (gethash line table))
@@ -318,13 +385,22 @@ or O(TABLE) for :ALL."
                        (t (remhash line table)
                           (push (rowpaint-clear-line line) journal)))
                  (incf count)))))
-      (if (eq lines :all)
-          (dolist (line (loop for line being the hash-keys of table collect line))
-            (change line))
-          (dolist (each lines)
-            (if (consp each)
-                (loop for line from (car each) to (cdr each) do (change line))
-                (change each)))))
+      (cond
+        ((eq lines :all)
+         (dolist (line (loop for line being the hash-keys of table collect line))
+           (change line)))
+        ((and painted-only
+              (> (loop for each in lines sum (if (consp each) (1+ (- (cdr each) (car each))) 1))
+                 (hash-table-count table)))
+         (let ((ranges (map 'vector (lambda (each) (if (consp each) each (cons each each))) lines)))
+           (dolist (line (loop for line being the hash-keys of table
+                               when (rowpaint-in-lines-p line ranges) collect line))
+             (change line))))
+        (t
+         (dolist (each lines)
+           (if (consp each)
+               (loop for line from (car each) to (cdr each) do (change line))
+               (change each))))))
     (values (nreverse journal) count deltas (loop for pair being the hash-keys of pairs collect pair))))
 
 (defun rowpaint-first-painted (table most)

@@ -20,6 +20,7 @@ read as data when the state directory has none.
 | `C-c P 1` to `9` | Paint them with a numbered pair of colours      |
 | `C-c P c`        | Take the colours off the selected lines         |
 | `C-c P C`        | Take the colours off every line, after asking   |
+| `C-c P t`        | Hide the colours of this buffer, or show them   |
 | `C-c P l`        | List the painted lines and go to one            |
 | `C-c P m`        | The manager: pairs, and every file with colours |
 | `C-c P e`        | Copy the colours out to a file                  |
@@ -32,9 +33,10 @@ they are kept, and the format of a file of colours.
 ## Numbered pairs of colours
 
 `C-c P 1` to `C-c P 9` paint with a pair of colours at one key: as standard
-1 is red on black, 2 black on red, then yellow, gold, green, cyan, blue,
-purple and grey, each pair at least 3:1 apart in contrast. A file can have
-pairs of its own, which travel with its colours: give them in the manager
+1 is red text, then green, orange, blue and purple text, bright and made for
+a dark theme (set pairs of your own on a light one), 6 white on blue, 7 white
+on violet, 8 black on amber and 9 white on rust. A file can have pairs of its own, which travel with its
+colours: give them in the manager
 (`C-c P m`), where each pair is shown painted, with where it comes from (this
 file, the file beside it, the setting) and how many lines it paints. The
 manager also lists every file whose colours are kept, to open one, copy its
@@ -65,7 +67,7 @@ nearest of 4,096, as the terminal rounds a program's colours.
 
 ## What it needs
 
-- Tuatara 0.90.60 or later.
+- Tuatara 0.90.62 or later.
 - Nothing else.
 
 ## Installing it, step by step

@@ -5,14 +5,14 @@
 ;;;; for that file, and C-c P holds the commands in every mode of a file's
 ;;;; text: p paints, 1 to 9 paint with a numbered pair, c clears, C clears
 ;;;; every line, l lists the painted lines, m shows the manager, e copies the
-;;;; colours out and i reads them back.
+;;;; colours out, i reads them back and t hides or shows them.
 
 (in-package #:rowpaint)
 
 (defparameter *rowpaint-keys*
   (append '(("C-c P p" rowpaint-paint) ("C-c P c" rowpaint-clear) ("C-c P C" rowpaint-clear-all)
             ("C-c P l" rowpaint-list) ("C-c P e" rowpaint-export) ("C-c P i" rowpaint-import)
-            ("C-c P m" rowpaint-manager))
+            ("C-c P m" rowpaint-manager) ("C-c P t" rowpaint-toggle))
           (loop for digit from 1 to 9 collect (list (format nil "C-c P ~d" digit) 'rowpaint-paint-preset)))
   "The keys of rowpaint's commands, bound in the keymap every mode of a file's
 text starts from.")

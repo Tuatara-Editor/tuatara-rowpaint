@@ -39,6 +39,10 @@ cannot reach past the part shown, so nothing outside it is touched either.
 ~C-c P c~ takes the colours off the selected lines, or the line the cursor is
 on. ~C-c P C~ takes them off every line of the file, after asking.
 
+~C-c P t~ hides the colours of this buffer's lines, or shows them again. They
+stay kept as they are, and painting or clearing lines shows them again. It
+holds for this buffer alone, until it is killed.
+
 ~C-c P l~ lists the painted lines with their numbers, their colours and the
 start of their text. ~RET~ on one goes to that line. A file of more than
 2,000 painted lines lists the first 2,000, and the heading says how many
@@ -47,7 +51,11 @@ there are in all.
 Painting or clearing more than 10,000 lines at once, or listing that many,
 is done in the background, the letter =P= lit in the mode line meanwhile;
 the lines change colour once it is done, and the commands you give meanwhile
-follow in order.
+follow in order. Clearing looks only at the painted lines in the selection,
+however many lines it holds, and a large clear runs in the background too.
+Painting refuses a selection of more than 1,000,000 lines, each painted line
+being kept in memory, and says so: =More than 1,000,000 lines, each painted
+line kept in memory: nothing painted=.
 
 ** When nothing is painted yet
 
@@ -55,8 +63,12 @@ The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
 file may have colours: a file of colours lies beside it, colours are kept for
 a file of this path and size, or it was summed already in this session. Any
-other file is summed the first time you use a rowpaint command on it: that
-command then says to wait, and you run it again once the sum is made. The
+other file is summed the first time you use a rowpaint command on it: the
+echo area says =Summing NAME: done once its colours are read=, and the paint,
+clear, list or export you asked for is done then, on the lines chosen when you
+gave it. If the buffer was changed meanwhile it is dropped, and the echo area
+says =nothing done to NAME, changed while it was summed=. Only the last such
+command waits. The
 letter =P= is lit in the mode line while a file is summed, and a large file
 takes a moment. Until the sum is known no colours are shown.
 
