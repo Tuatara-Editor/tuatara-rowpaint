@@ -29,16 +29,19 @@ it is run. It may hold at most 4 MiB and 200,000 lines, it must be a plain
 file (a link to another file is never followed), and a file saved with
 carriage returns reads as well. A line that makes no sense is passed over and
 counted. A file of colours made for another version of the file is passed
-over.
+over, and the echo area says so. A file of pairs alone (chapter 4) put
+beside the file is not its colours either: the echo area says what it is,
+and ~C-c P i~ gives its pairs to the file.
 
-Nor can such a file hide a line. A pair of colours from it whose text and
-ground stand less than 3:1 apart, such as dark grey on dark grey, keeps its
-ground, and its text is drawn in your theme's text or ground colour,
-whichever reads better on it, as the terminal draws a program's unreadable
-text. The echo area says, once, where the colours came from, how many lines
-they paint and how many pairs were made readable; ~C-c P l~ and the manager say
-it too. Colours you paint yourself stay as you chose them, with only a
-warning when they are under 3:1.
+Nor can such a file hide a line. A pair of colours from it whose text and ground
+stand less than 3:1 apart, such as dark grey on dark grey, keeps its ground, and
+its text is drawn in your theme's text or ground colour, whichever reads better
+on it, as the terminal draws a program's unreadable text. When you change theme,
+the colours of the file beside the file are read again and judged against the
+new one, until you paint. The echo area says where the colours came from, how
+many lines they paint and how many pairs were made readable; ~C-c P l~ and the
+manager say it too. Colours you paint yourself stay as you chose them, with only
+a warning when they are under 3:1.
 
 A file of colours from outside in more than 256 colours has each of them
 rounded to the nearest of 4,096, as the terminal rounds a program's colours,

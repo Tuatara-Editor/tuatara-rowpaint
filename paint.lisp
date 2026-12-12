@@ -3,11 +3,12 @@
 ;;;;
 ;;;; The first time a window shows a buffer whose text is a file's own octets,
 ;;;; rowpaint looks, in the background, whether the file can have colours: a
-;;;; file of colours beside it, or a journal of colours naming this path and
-;;;; size, or a sum of it made already this session. Only then is it summed
-;;;; without asking (the mode line's P sign lit meanwhile), and its colours
-;;;; read, in the background too; any other file is summed on the first
-;;;; rowpaint command. Until then no colours are shown. Each frame then looks
+;;;; journal of colours naming this path and size, a sum of it made already
+;;;; this session, or a file of colours beside it, when the file is no larger
+;;;; than *rowpaint-beside-sum-most*. Only then is it summed without asking
+;;;; (the mode line's P sign lit meanwhile), and its colours read, in the
+;;;; background too; any other file is summed on the first rowpaint command.
+;;;; Until then no colours are shown. Each frame then looks
 ;;;; up each line in sight once in a table, and paints a painted line with one
 ;;;; face for its text colour and one for its ground (COLOUR-FACE), carried to
 ;;;; the window's edge. A buffer whose text has been changed is no longer the
@@ -26,6 +27,7 @@ since, has the file looked at again.")
 command asks, :SUMMING, :READING, :READY, or :NONE when it can have no colours (WHY says why).")
   (why nil :documentation "Why the file can have no colours, in words, while the status is :NONE.")
   (size 0 :documentation "The file's size in octets when it was looked at.")
+  (stamp nil :documentation "The file's stamp (PATH-STAMP) when it was looked at, or NIL.")
   (beside nil :documentation "True when a regular file of colours lay beside the file when it was looked at.")
   (sum nil :documentation "The SHA-256 sum of the file, once it is known.")
   (table nil :documentation "The colours of the file's lines, a table from each line (from 0) to (FG . BG), once
@@ -41,6 +43,12 @@ stand in for *ROWPAINT-PRESETS* digit by digit.")
   (changed nil :documentation "When the file's colours or pairs were last changed this session, a universal time,
 or NIL.")
   (note nil :documentation "Words about the file of colours beside the file, when it was passed over.")
+  (theme nil :documentation "The window's text colour and ground, (FG . BG), the colours from beside the file were
+made readable against (ROWPAINT-MAKE-READABLE), or NIL; :STALE once a theme was put in force while
+work on them ran (ROWPAINT-THEME-PUT-IN-FORCE).")
+  (base nil :documentation "While the colours still come from the file beside it: a function giving the journal's
+lines that carry them into the journal with the first change kept (ROWPAINT-KEEP, ROWPAINT-TABLE-JOURNAL), once
+taken, :MAKING while they are taken in turn, or NIL before.")
   (waiting '() :documentation "Work on the file's colours waiting its turn (ROWPAINT-IN-TURN), the first asked
 first.")
   (busy nil :documentation "True while a piece of work on the file's colours runs in the background.")
@@ -54,41 +62,105 @@ first looked at."
 
 (defun rowpaint-current-state (buffer)
   "What rowpaint knows of BUFFER's file now (ROWPAINT-STATE): looked at afresh
-\(ROWPAINT-LOOK-AT) the first time, when the buffer visits another file than
-the one looked at, and when it was saved since. Starts work in the background
-alone, so it is called while a window is drawn."
+\(ROWPAINT-LOOK-AT) the first time and when the buffer visits another file
+than the one looked at; looked at again when its text has changed and holds
+no change not saved (ROWPAINT-LOOK-AGAIN), as after it was saved; and its
+colours from the file beside it read again once work under way when a theme
+was put in force has ended (ROWPAINT-THEME-PUT-IN-FORCE).
+Starts work in the background alone, so it is called while a window is
+drawn. Complexity: O(1)."
   (let ((state (rowpaint-state buffer))
         (file (buffer-file buffer)))
     (cond ((or (null state)
-               (not (equal (rowpaint-state-path state) (and file (native file))))
-               (and (not (eq (buffer-version buffer) (rowpaint-state-version state)))
-                    (not (buffer-modified-p buffer))
-                    (member (rowpaint-state-status state) '(:idle :ready :none))))
+               (not (equal (rowpaint-state-path state) (and file (native file)))))
            (rowpaint-look-at buffer))
+          ;; a buffer of no file has no colours, whatever its text
+          ((and (rowpaint-state-path state)
+                (not (eq (buffer-version buffer) (rowpaint-state-version state)))
+                (not (buffer-modified-p buffer))
+                (member (rowpaint-state-status state) '(:idle :ready :none)))
+           (rowpaint-look-again buffer state))
+          ((and (eq (rowpaint-state-theme state) :stale) (null (rowpaint-state-busy state))
+                (null (rowpaint-state-waiting state)))
+           (rowpaint-again buffer))
           (t state))))
 
-(defvar *rowpaint-index* nil
+(defun rowpaint-theme-changed-p (state)
+  "True when STATE's colours came from the file beside it, are ready and were
+made readable against another text colour or ground than the theme's now
+\(ROWPAINT-STATE-THEME). Two lookups of a face. Complexity: O(1)."
+  (let ((theme (rowpaint-state-theme state)))
+    (and (consp theme) (eq (rowpaint-state-source state) :beside) (eq (rowpaint-state-status state) :ready)
+         (not (and (equal (car theme) (face-attribute :default :fg))
+                   (equal (cdr theme) (face-attribute :default :bg)))))))
+
+(defun rowpaint-theme-put-in-force ()
+  "Look again at the colours from the file beside a file, in every buffer,
+that were made readable against other colours than those of the theme put in
+force now: at once when no work on them is under way or waiting, else once it
+has ended (ROWPAINT-STATE-THEME is :STALE until then). Runs once for each
+theme put in force (ADD-THEME-FUNCTION). Complexity: O(buffers)."
+  (dolist (buffer (buffer-list))
+    (let ((state (rowpaint-state buffer)))
+      (when (and state (rowpaint-theme-changed-p state))
+        (if (or (rowpaint-state-busy state) (rowpaint-state-waiting state))
+            (setf (rowpaint-state-theme state) :stale)
+            (rowpaint-again buffer))))))
+
+(defvar *rowpaint-index* (make-hash-table :test 'equal :synchronized t)
   "What the journals of colours tell of the files they are for, read once a
-session in the background: a table from each (PATH . SIZE) their @ lines name
-to true, so that a file is summed without asking only when it may have
-colours kept. NIL until read.")
+session in the background (ROWPAINT-INDEX), and the files whose colours this
+session began to keep: a table from each (PATH . SIZE) to true, so that a file
+is summed without asking only when it may have colours kept.")
+
+(defvar *rowpaint-index-read* nil
+  "True once the journals of colours have been read into *ROWPAINT-INDEX*.")
+
+(defparameter *rowpaint-journal-tail* 4096
+  "How many octets at the end of a journal of colours are read for the @ line
+telling which file it is of (ROWPAINT-JOURNAL-META).")
+
+(defun rowpaint-journal-meta (path)
+  "The fields of the latest @ line of kind file of the journal of colours at
+PATH (ROWPAINT-META-LINE, STATE-JOURNAL-META), or NIL when it has none or is
+not there: looked for in its last *ROWPAINT-JOURNAL-TAIL* octets, where each
+write puts one, and in the whole journal only when none is there. Reads the
+journal, so it is called in the background. Complexity: O(1), or O(the
+journal) for one whose last write put no @ line."
+  (let ((tail (ignore-errors
+               (call-with-file
+                path (lambda (fd name size)
+                       (declare (ignore name))
+                       (let* ((count (min size *rowpaint-journal-tail*))
+                              (octets (make-array count :element-type '(unsigned-byte 8)))
+                              (read (read-fd-at fd octets (- size count) :path path))
+                              (lines (uiop:split-string (octets-string octets :end read)
+                                                        :separator (string #\Newline))))
+                         ;; the first line read is cut short unless the journal was read from its start
+                         (remove "" (if (< count size) (rest lines) lines) :test #'string=)))
+                :follow nil))))
+    (or (state-journal-meta tail "file" 5)
+        (let ((meta nil))
+          (map-state-journal-lines (lambda (line) (setf meta (or (rowpaint-file-meta line) meta))) path)
+          meta))))
 
 (defun rowpaint-index ()
-  "The table *ROWPAINT-INDEX* holds, read from the journals the first time.
-Reads the state directory, so it is called in the background."
-  (or *rowpaint-index*
-      (let ((index (make-hash-table :test 'equal :synchronized t)))
-        (dolist (entry (directory-entries (rowpaint-directory)))
-          (when (and (sha256-hex-p (first entry)) (eq :regular (second entry)))
-            (let ((meta (state-journal-meta (state-journal-lines (rowpaint-journal-path (first entry))) "file" 5)))
-              (when meta
-                (setf (gethash (cons (second meta) (whole-number (third meta) :digits-only t)) index) t)))))
-        (setf *rowpaint-index* index))))
+  "The table *ROWPAINT-INDEX* holds, the journals read into it the first time
+\(ROWPAINT-JOURNAL-META). Reads the state directory, so it is called in the
+background. Complexity: O(journals) the first time, else O(1)."
+  (unless *rowpaint-index-read*
+    (dolist (entry (directory-entries (rowpaint-directory)))
+      (when (and (sha256-hex-p (first entry)) (eq :regular (second entry)))
+        (let ((meta (rowpaint-journal-meta (rowpaint-journal-path (first entry)))))
+          (when meta
+            (setf (gethash (cons (second meta) (whole-number (third meta) :digits-only t)) *rowpaint-index*) t)))))
+    (setf *rowpaint-index-read* t))
+  *rowpaint-index*)
 
 (defun rowpaint-note-index (path size)
-  "Note in *ROWPAINT-INDEX*, once read, that the file at PATH of SIZE octets
-has colours kept."
-  (when *rowpaint-index* (setf (gethash (cons path size) *rowpaint-index*) t)))
+  "Note in *ROWPAINT-INDEX* that the file at PATH of SIZE octets has colours
+kept."
+  (setf (gethash (cons path size) *rowpaint-index*) t))
 
 (defun rowpaint-none (state words)
   "Mark STATE as a file that can have no colours, WORDS saying why."
@@ -101,12 +173,12 @@ have them shown once read; those from the file beside it taken as they are
 shown, pairs under 3:1 made readable and many colours rounded
 \(ROWPAINT-MAKE-READABLE), and said."
   (setf (rowpaint-state-status state) :reading)
-  (let ((path (rowpaint-state-path state)) (sum (rowpaint-state-sum state)))
+  (let ((path (rowpaint-state-path state)) (sum (rowpaint-state-sum state)) (theme (rowpaint-theme-colours)))
     (work-later buffer "reading the colours"
                 (lambda ()
                   (multiple-value-bind (table source bad note pairs) (rowpaint-read-colours path sum)
                     (multiple-value-bind (readable rounded)
-                        (if (eq source :beside) (rowpaint-make-readable table pairs) 0)
+                        (if (eq source :beside) (rowpaint-make-readable table pairs theme) 0)
                       (list table source bad note pairs readable rounded (rowpaint-colour-counts table)))))
                 (lambda (read)
                   (when (eq (rowpaint-state buffer) state)
@@ -114,9 +186,12 @@ shown, pairs under 3:1 made readable and many colours rounded
                       (setf (rowpaint-state-table state) table (rowpaint-state-source state) source
                             (rowpaint-state-pairs state) pairs (rowpaint-state-readable state) readable
                             (rowpaint-state-bad state) bad (rowpaint-state-note state) note
+                            (rowpaint-state-theme state) (and (eq source :beside) theme)
                             (rowpaint-state-counts state) counts (rowpaint-state-status state) :ready)
                       (rowpaint-colours-changed)
                       (rowpaint-run-on-ready state)
+                      (when note
+                        (message "rowpaint: ~a" note))
                       (when (eq source :beside)
                         (message "rowpaint: colours of ~a beside the file, ~:d line~:p~
                                   ~:[~;, its colours rounded to 4,096~]~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~
@@ -153,13 +228,22 @@ it alone (FILE-SHA256-LATER), then read its colours."
                                     (rowpaint-take-colours buffer state)))))
                      :as-read t))
 
+(defparameter *rowpaint-beside-sum-most* (* 1024 1024 1024)
+  "The largest file, in octets, that a file of colours lying beside it has
+summed without asking, so that its colours show at once. A larger one is
+summed on the first rowpaint command, the echo area saying that colours lie
+beside it: anyone can put a file of colours beside a file, and summing a
+large one reads all of it.")
+
 (defun rowpaint-look-at (buffer)
   "Begin to find the colours of BUFFER's file, when its text is the file's own
-octets (FILE-OCTETS-SHOWN-P): in the background, look whether a file of
-colours lies beside it, whether a journal of colours names its path and size
-\(ROWPAINT-INDEX), or whether it was summed already this session; then sum it
-\(ROWPAINT-SUM) when one of them holds, else leave it to the first command.
-Returns what rowpaint now knows of it (ROWPAINT-STATE)."
+octets (FILE-OCTETS-SHOWN-P): in the background, look whether a journal of
+colours names its path and size (ROWPAINT-INDEX), whether it was summed
+already this session, or whether a file of colours lies beside it while it
+is no larger than *ROWPAINT-BESIDE-SUM-MOST*; then sum it (ROWPAINT-SUM) when
+one of them holds, else leave it to the first command, said when a file of
+colours lies beside it. Returns what rowpaint now knows of it
+\(ROWPAINT-STATE)."
   (let* ((file (buffer-file buffer))
          (state (make-rowpaint-state (and file (native file)))))
     (setf (rowpaint-state-version state) (buffer-version buffer)
@@ -172,27 +256,70 @@ Returns what rowpaint now knows of it (ROWPAINT-STATE)."
                         (lambda ()
                           (let ((stamp (path-stamp path :failure nil))
                                 (beside (ignore-errors (path-kind (rowpaint-beside-path path) :follow nil))))
-                            (list (and stamp (stamp-size stamp))
+                            (list stamp (and stamp (stamp-size stamp))
                                   (eq beside :regular)
                                   (and stamp (known-file-sha256 stamp))
                                   (and stamp (gethash (cons path (stamp-size stamp)) (rowpaint-index))))))
                         (lambda (looked)
                           (when (eq (rowpaint-state buffer) state)
-                            (destructuring-bind (size beside known indexed) looked
-                              (setf (rowpaint-state-size state) (or size 0) (rowpaint-state-beside state) beside)
+                            (destructuring-bind (stamp size beside known indexed) looked
+                              (setf (rowpaint-state-size state) (or size 0) (rowpaint-state-beside state) beside
+                                    (rowpaint-state-stamp state) stamp)
                               (cond ((null size) (rowpaint-none state (format nil "~a is not there" path)))
-                                    ((or beside known indexed (rowpaint-state-on-ready state))
+                                    ((or known indexed (rowpaint-state-on-ready state)
+                                         (and beside (<= size *rowpaint-beside-sum-most*)))
                                      (rowpaint-sum buffer state))
-                                    (t (setf (rowpaint-state-status state) :idle))))))
+                                    (t (setf (rowpaint-state-status state) :idle)
+                                       (when beside
+                                         (message "rowpaint: colours lie beside ~a, ~a: read on the first ~
+                                                   rowpaint command, which sums it"
+                                                  (native-file-name path) (octets-words size))))))))
                         :failed (lambda (words)
                                   (when (eq (rowpaint-state buffer) state) (rowpaint-none state words)))))))
     state))
 
 (defun rowpaint-again (buffer)
   "Forget what rowpaint knew of BUFFER's file and look at it again, as after it
-was saved changed."
+was saved changed: what rowpaint now knows of it (ROWPAINT-STATE)."
   (setf (buffer-local buffer 'rowpaint) nil)
   (rowpaint-look-at buffer))
+
+(defun rowpaint-look-again (buffer state)
+  "Look again whether STATE, what rowpaint knows of BUFFER's file, still holds
+now that the buffer's text version has moved on while it holds no change not
+saved: in the background, when the file on disk is as it was when it was
+looked at (its stamp the same), or was summed this session as it is now
+\(KNOWN-FILE-SHA256) and that sum is STATE's, its text was changed and changed
+back, and STATE stands, its colours shown again
+and the commands waiting for it run; otherwise the file is looked at afresh
+\(ROWPAINT-AGAIN), those commands waiting for it then. Nothing is painted
+meanwhile. Returns what rowpaint now knows of the file."
+  (let ((path (rowpaint-state-path state)) (sum (rowpaint-state-sum state)) (stamp (rowpaint-state-stamp state)))
+    (setf (rowpaint-state-version state) (buffer-version buffer))
+    (flet ((afresh ()
+             (let ((waiting (rowpaint-state-on-ready state))
+                   (new (rowpaint-again buffer)))
+               (unless (eq (rowpaint-state-status new) :none)
+                 (setf (rowpaint-state-on-ready new) waiting))
+               new)))
+      (if (not (and sum (eq (rowpaint-state-status state) :ready)))
+          (afresh)
+          (progn
+            (setf (rowpaint-state-status state) :looking)
+            (work-later buffer "looking for colours"
+                        (lambda ()
+                          (let ((now (path-stamp path :failure nil)))
+                            (and now (or (equalp now stamp) (equal (known-file-sha256 now) sum)))))
+                        (lambda (same)
+                          (when (eq (rowpaint-state buffer) state)
+                            (if same
+                                (progn (setf (rowpaint-state-status state) :ready)
+                                       (rowpaint-run-on-ready state))
+                                (afresh))))
+                        :failed (lambda (words)
+                                  (declare (ignore words))
+                                  (when (eq (rowpaint-state buffer) state) (afresh))))
+            state)))))
 
 (defun rowpaint-showing-p (buffer state)
   "True when BUFFER's lines are painted as STATE says: its colours read, some
@@ -243,7 +370,7 @@ a file still being read paints nothing."
          (state (and (not samples) (rowpaint-current-state buffer))))
     ;; the manager's samples of the pairs, painted as they look
     (when samples
-      (return-from rowpaint-highlights (rowpaint-sample-ranges buffer)))
+      (return-from rowpaint-highlights (rowpaint-sample-ranges buffer (shown-ranges rows :buffer buffer))))
     (when (rowpaint-showing-p buffer state)
       (let ((table (rowpaint-state-table state)) (size (buffer-size buffer)))
         (handler-case (loop for (from . to) in (shown-ranges rows :buffer buffer)

@@ -53,9 +53,24 @@ wrong is used for no pair at all."
                             (and (third entry) (rowpaint-colour (third entry)))))))))
     (values table (nreverse faults))))
 
+(defvar *rowpaint-presets-read* nil
+  "The last value of *ROWPAINT-PRESETS* read and what ROWPAINT-PRESETS-READ
+gave for it, as (VALUE TABLE FAULTS).")
+
+(defun rowpaint-presets ()
+  "The pairs *ROWPAINT-PRESETS* gives and the words saying what is wrong with
+it, as ROWPAINT-PRESETS-READ gives them: read again only when the setting has
+changed since it was last read. Complexity: O(1) while it has not changed."
+  (let ((value *rowpaint-presets*)
+        (read *rowpaint-presets-read*))
+    (unless (and read (equal (first read) value))
+      (setf read (multiple-value-call #'list (copy-tree value) (rowpaint-presets-read value))
+            *rowpaint-presets-read* read))
+    (values (second read) (third read))))
+
 (defun rowpaint-presets-fault ()
   "Words saying what is wrong with *ROWPAINT-PRESETS*, or NIL when nothing is."
-  (let ((faults (nth-value 1 (rowpaint-presets-read *rowpaint-presets*))))
+  (let ((faults (nth-value 1 (rowpaint-presets))))
     (and faults (format nil "*rowpaint-presets* is not used: ~{~a~^; ~}" faults))))
 
 (defun rowpaint-pairs-pair (pairs digit)
@@ -70,7 +85,7 @@ saying so, the pair then NIL."
         (let ((fault (rowpaint-presets-fault)))
           (if fault
               (values nil :setting fault)
-              (values (gethash digit (rowpaint-presets-read *rowpaint-presets*)) :setting nil))))))
+              (values (gethash digit (rowpaint-presets)) :setting nil))))))
 
 (defun rowpaint-pair (state digit)
   "The pair of colours DIGIT paints with for the file of STATE, as

@@ -37,7 +37,10 @@ cannot reach past the part shown, so nothing outside it is touched either.
 ** Clearing and listing
 
 ~C-c P c~ takes the colours off the selected lines, or the line the cursor is
-on. ~C-c P C~ takes them off every line of the file, after asking.
+on. ~C-c P C~ takes them off every line of the file, after asking. While a
+large change you asked for before is still being made, the question names no
+count, since it is not known yet; the echo area says how many lines were
+cleared once it is done.
 
 ~C-c P t~ hides the colours of this buffer's lines, or shows them again. They
 stay kept as they are, and painting or clearing lines shows them again. It
@@ -61,9 +64,12 @@ line kept in memory: nothing painted=.
 
 The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
-file may have colours: a file of colours lies beside it, colours are kept for
-a file of this path and size, or it was summed already in this session. Any
-other file is summed the first time you use a rowpaint command on it: the
+file may have colours: colours are kept for a file of this path and size, it
+was summed already in this session, or a file of colours lies beside it and
+the file is no larger than 1 GiB. Anyone can put a file of colours beside a
+file, so a larger one is not read whole unasked: the echo area says that
+colours lie beside it. Any other file is summed the first time you use a
+rowpaint command on it: the
 echo area says =Summing NAME: done once its colours are read=, and the paint,
 clear, list or export you asked for is done then, on the lines chosen when you
 gave it. If the buffer was changed meanwhile it is dropped, and the echo area

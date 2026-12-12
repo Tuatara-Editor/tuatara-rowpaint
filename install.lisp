@@ -26,10 +26,12 @@ mode.")
 
 (defun install-rowpaint ()
   "Have the lines of a file's buffer painted in their colours, over the syntax
-colours and under selections and search matches, and bind the package's keys
+colours and under selections and search matches, have colours from beside a file judged again when a
+theme is put in force, and bind the package's keys
 under C-c P in fundamental-mode's keymap, which every mode takes its keys
 from, and the list of painted lines' keys."
   (add-highlight-function 'rowpaint-highlights :lasting)
+  (add-theme-function 'rowpaint-theme-put-in-force)
   (define-keys (mode-keymap 'fundamental-mode) *rowpaint-keys*)
   (label-keys (mode-keymap 'fundamental-mode) '(("C-c P" "rowpaint")))
   (entry-list-keys 'rowpaint-list-mode "the list of painted lines (\\[rowpaint-list])")

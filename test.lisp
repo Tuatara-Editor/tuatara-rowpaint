@@ -406,6 +406,31 @@ TABLE its colours, over 1,000 frames, once the other threads are quiet."
                    (true (<= painted (* 40 160)) "~:d octets a frame with 40 painted lines" painted))))
           (tuatara.buffer:kill-buffer buffer))))))
 
+(defun rowpaint-test-distinct (table)
+  "How many different objects, by EQ, TABLE holds as values; and how many
+different text colours."
+  (let ((pairs (make-hash-table :test 'eq)) (colours (make-hash-table :test 'eq)))
+    (maphash (lambda (line pair) (declare (ignore line))
+               (setf (gethash pair pairs) t (gethash (car pair) colours) t))
+             table)
+    (values (hash-table-count pairs) (hash-table-count colours))))
+
+(define-test (rowpaint lines-painted-alike-share-their-pair)
+  ;; a thousand lines painted alike, and read back from their journal's lines, hold one pair and one string of
+  ;; each colour, not a thousand: a file of a million painted lines is held in little memory
+  (let* ((table (make-hash-table :synchronized t))
+         (lines (rowpaint::rowpaint-journal-lines
+                 (rowpaint::rowpaint-change-table table '((0 . 999)) (lambda (had) (cons "#ffffff" (cdr had)))))))
+    (is = 1000 (hash-table-count table))
+    (is = 1 (rowpaint-test-distinct table))
+    (is equal (format nil "+~c1~c#ffffff~c-" #\Tab #\Tab #\Tab) (first lines))
+    (let ((read (rowpaint::rowpaint-replay (append lines (list (rowpaint::rowpaint-paint-line 5 "#FFFFFF" nil))))))
+      (is = 1000 (hash-table-count read))
+      (is equal '("#ffffff") (gethash 5 read))
+      (multiple-value-bind (pairs colours) (rowpaint-test-distinct read)
+        (is = 1 pairs)
+        (is = 1 colours)))))
+
 (defvar *rowpaint-test-painting* nil
   "True while ROWPAINT-HIGHLIGHTS works out a frame's colours, in a test that counts what it looks at.")
 
@@ -600,6 +625,24 @@ was said."
       (setf said (messages)))
     (values manager state said)))
 
+(define-test (rowpaint manager-drawn-without-reading-its-rows)
+  ;; drawing the manager of many files reads its rows no more: the samples are found for the rows a frame shows
+  (with-rowpaint-test (dir)
+    (loop for k below 12
+          do (multiple-value-bind (buffer state)
+                 (rowpaint-test-visit (rowpaint-test-file dir (format nil "drawn/~d.log" k)
+                                                          (format nil "~afile ~d~%" *rowpaint-sample* k)))
+               (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+               (tuatara.buffer:kill-buffer buffer)))
+    (let ((manager (rowpaint-test-manager (rowpaint-test-file dir "drawn/here.log") '())))
+      (multiple-value-bind (result calls) (counting-calls (tuatara:list-entry-at)
+                                            (rowpaint::rowpaint-manager-render manager))
+        (declare (ignore result))
+        (true (> (tuatara.buffer:buffer-line-count manager) 100))
+        ;; the few that keep point where it was, not one a row
+        (true (< calls 20) "~:d entries looked up drawing ~:d rows" calls (tuatara.buffer:buffer-line-count manager)))
+      (tuatara.buffer:kill-buffer manager))))
+
 (define-test (rowpaint manager-shows-where-each-pair-comes-from)
   (with-rowpaint-test (dir)
     (let ((path (rowpaint-test-file dir "m/src.log")))
@@ -615,7 +658,7 @@ was said."
           (true (search "none" (rowpaint-test-manager-line manager :here 2)))
           ;; each sample painted in its pair
           (true (find-if (lambda (sample) (equal (cddr sample) '("#ff0000" "#000000")))
-                         (tuatara:buffer-local manager 'rowpaint::rowpaint-samples)))
+                         (alexandria:hash-table-values (tuatara:buffer-local manager 'rowpaint::rowpaint-samples))))
           (tuatara.buffer:kill-buffer manager))))))
 
 (define-test (rowpaint manager-sets-and-drops-a-file-pair)
@@ -1157,7 +1200,9 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
             "~a" (subseq heading 0 (min 200 (length heading))))
       (is = 0 left)
       (true (< made 1000) "~:d journal lines made on the editor's thread" made)
-      (true (<= texts rowpaint::*rowpaint-list-most*) "~:d lines' text read on the editor's thread" texts))))
+      ;; a list this large shows its first rows while the whole is made, their cells asked for each
+      (true (<= texts (+ rowpaint::*rowpaint-list-most* tuatara.defaults::*table-list-head*))
+            "~:d lines' text read on the editor's thread" texts))))
 
 (define-test (rowpaint change-redone-first-after-colours-replaced)
   ;; the colours replaced while a large change runs: it is made again on them before a change asked after it
@@ -1586,3 +1631,353 @@ after."
         (true (search "1 painted line, changed" (nth (+ 2 at) lines)) "~a" (nth (+ 2 at) lines))
         (false (search "painted line" (nth at lines)))
         (tuatara.buffer:kill-buffer manager)))))
+
+;;; Summing, looking again and the theme
+
+(define-test (rowpaint large-file-beside-colours-summed-on-a-command)
+  ;; colours beside a file larger than *rowpaint-beside-sum-most* have it summed only when a command asks, and
+  ;; the echo area says they lie there
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-beside dir "s/large.log" (list (format nil "+~c3~c#ffffff~c#aa0000" #\Tab #\Tab #\Tab))))
+          (rowpaint::*rowpaint-beside-sum-most* 10)
+          (said ""))
+      (with-messages-said (messages)
+        (let* ((buffer (tuatara.io:visit-file path))
+               (state (rowpaint::rowpaint-current-state buffer)))
+          (rowpaint-test-settle (lambda () (member (rowpaint::rowpaint-state-status state) '(:idle :ready :none))))
+          (setf said (messages))
+          (is eq :idle (rowpaint::rowpaint-state-status state))
+          (true (search "colours lie beside large.log" said) "~a" said)
+          ;; the first command sums it and reads them
+          (false (tuatara.command:with-buffer-current (buffer) (rowpaint::rowpaint-ready-state buffer)))
+          (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status state))))
+          (is equal '("#ffffff" . "#aa0000") (gethash 2 (rowpaint::rowpaint-state-table state)))
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (rowpaint text-changed-back-keeps-its-colours)
+  ;; a buffer changed and changed back, its text the file's again, keeps what was known of it: not read again
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "v/back.log")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#aa0000")))
+        (tuatara.buffer:buffer-insert buffer 0 "x")
+        (tuatara.buffer:buffer-delete buffer 0 1)
+        (tuatara.buffer::buffer-mark-saved buffer)
+        (false (tuatara:buffer-modified-p buffer))
+        (let ((now (rowpaint::rowpaint-current-state buffer)))
+          (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status now))))
+          (is eq state now)
+          (is eq state (rowpaint::rowpaint-current-state buffer))
+          (is eq :ready (rowpaint::rowpaint-state-status state))
+          (is equal '("#ffffff" . "#aa0000") (gethash 2 (rowpaint::rowpaint-state-table state))))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint beside-colours-judged-again-after-a-theme-change)
+  ;; light text on the window's ground, readable on a dark theme, is made readable once a light theme is put in
+  ;; force
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-beside dir "th/th.log" (list (format nil "+~c2~c#f0f0f0~c-" #\Tab #\Tab #\Tab))))
+          (theme tuatara.display::*current-theme*))
+      (unwind-protect
+           (progn
+             (tuatara.display:apply-theme 'ao-dark)
+             (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+               (is equal "#f0f0f0" (car (gethash 1 (rowpaint::rowpaint-state-table state))))
+               (tuatara.display:apply-theme 'ao-light)
+               (let ((now (rowpaint::rowpaint-current-state buffer)))
+                 (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status now))))
+                 (is eq :ready (rowpaint::rowpaint-state-status now))
+                 (isnt equal "#f0f0f0" (car (gethash 1 (rowpaint::rowpaint-state-table now))))
+                 (is = 1 (rowpaint::rowpaint-state-readable now)))
+               (tuatara.buffer:kill-buffer buffer)))
+        (tuatara.display:apply-theme theme)))))
+
+(define-test (rowpaint no-theme-colours-looked-up-while-drawing)
+  ;; the theme is judged when one is put in force (ADD-THEME-FUNCTION), not each time a window is drawn
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-beside dir "nt/nt.log" (list (format nil "+~c2~c#f0f0f0~c-" #\Tab #\Tab #\Tab))))
+          (looked 0))
+      (true (member 'rowpaint::rowpaint-theme-put-in-force tuatara.display:*theme-applied-functions*))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (declare (ignore state))
+        (unwind-protect
+             (progn
+               (sb-int:encapsulate 'tuatara.display:face-attribute 'count
+                                   (lambda (function &rest arguments) (incf looked) (apply function arguments)))
+               (dotimes (i 5) (rowpaint::rowpaint-current-state buffer)))
+          (sb-int:unencapsulate 'tuatara.display:face-attribute 'count)
+          (tuatara.buffer:kill-buffer buffer)))
+      (is = 0 looked))))
+
+(define-test (rowpaint point-past-the-last-line-paints-nothing)
+  ;; point after the last line end is on no line of the file: nothing to paint, said
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "e/end.log")) (said ""))
+      (let ((buffer (tuatara.io:visit-file path)))
+        (setf (tuatara.buffer:buffer-point buffer) (tuatara:buffer-size buffer))
+        (with-messages-said (messages)
+          (false (rowpaint::rowpaint-acted-lines buffer))
+          (setf said (messages)))
+        (true (search "No line shown there" said) "~a" said)
+        ;; the last line itself is one
+        (setf (tuatara.buffer:buffer-point buffer) (1- (tuatara:buffer-size buffer)))
+        (is equal '((30 . 30)) (rowpaint::rowpaint-acted-lines buffer))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+;;; Journals read no more than needed
+
+(defun rowpaint-test-journals (dir)
+  "Two journals of colours in a directory of DIR's own, each of 300 painted lines: one whose last line tells which
+file it is of, one whose @ line comes first. The directory, and the paths the two journals name, as three values."
+  (let ((journals (namestring (ensure-directories-exist (merge-pathnames "journals/" dir))))
+        (first (namestring (merge-pathnames "a/first.log" dir)))
+        (second (namestring (merge-pathnames "a/second.log" dir))))
+    (flet ((journal (sum lines)
+             (alexandria:write-string-into-file (format nil "~{~a~%~}" lines) (concatenate 'string journals sum))))
+      (journal (make-string 64 :initial-element #\a)
+               (append (loop for line below 300 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000"))
+                       (list (rowpaint::rowpaint-meta-line first 100 (make-string 64 :initial-element #\a)))))
+      (journal (make-string 64 :initial-element #\b)
+               (cons (rowpaint::rowpaint-meta-line second 200 (make-string 64 :initial-element #\b))
+                     (loop for line below 300 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000")))))
+    (values journals first second)))
+
+(defmacro with-rowpaint-whole-reads ((count) &body body)
+  "Run BODY with COUNT, a place, counting the journals read whole (MAP-STATE-JOURNAL-LINES) meanwhile."
+  `(progn
+     (sb-int:encapsulate 'tuatara:map-state-journal-lines 'counted
+                         (lambda (function &rest arguments) (incf ,count) (apply function arguments)))
+     (unwind-protect (progn ,@body)
+       (sb-int:unencapsulate 'tuatara:map-state-journal-lines 'counted))))
+
+(define-test (rowpaint index-reads-each-journals-tail-alone)
+  ;; the index of the files whose colours are kept reads the end of each journal, where its @ line is, and a
+  ;; journal whole only when none is there
+  (with-rowpaint-test (dir)
+    (multiple-value-bind (journals first second) (rowpaint-test-journals dir)
+      (let ((rowpaint::*rowpaint-directory* journals)
+            (rowpaint::*rowpaint-index* (make-hash-table :test 'equal :synchronized t))
+            (rowpaint::*rowpaint-index-read* nil)
+            (whole 0) (index nil))
+        (with-rowpaint-whole-reads (whole)
+          (setf index (rowpaint::rowpaint-index)))
+        (true (gethash (cons first 100) index))
+        (true (gethash (cons second 200) index))
+        (is = 1 whole "journals read whole")))))
+
+(define-test (rowpaint manager-reads-a-journal-again-only-when-changed)
+  ;; the manager reads again only the journals changed since it last read them
+  (with-rowpaint-test (dir)
+    (let ((rowpaint::*rowpaint-directory* (rowpaint-test-journals dir))
+          (rowpaint::*rowpaint-journals-read* (make-hash-table :test 'equal :synchronized t))
+          (whole 0))
+      (is = 2 (length (rowpaint::rowpaint-file-sets)))
+      (with-rowpaint-whole-reads (whole)
+        (rowpaint::rowpaint-file-sets))
+      (is = 0 whole "journals not changed read again")
+      (tuatara:state-journal-append (rowpaint::rowpaint-journal-path (make-string 64 :initial-element #\b))
+                                    (list (rowpaint::rowpaint-paint-line 300 "#ffffff" "#000000")))
+      (let ((sets '()))
+        (with-rowpaint-whole-reads (whole)
+          (setf sets (rowpaint::rowpaint-file-sets)))
+        (is = 1 whole "the journal changed read again")
+        (is equal '(300 301) (mapcar #'rowpaint::rowpaint-file-set-painted sets))))))
+
+;;; Journals a line at a time
+
+(define-test (rowpaint colours-read-back-a-line-at-a-time)
+  ;; a journal of colours longer than its slack, not past twice what its colours need, is read back a line at a
+  ;; time: never held as a list of its lines, nor written again
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "r/read.log")) (sum (rowpaint-test-sum))
+           (journal (rowpaint::rowpaint-journal-path sum)) (whole 0))
+      (tuatara:state-journal-append
+       journal (loop for line below 400 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000")))
+      (sb-int:encapsulate 'tuatara:state-journal-lines 'counted
+                          (lambda (function &rest arguments) (incf whole) (apply function arguments)))
+      (unwind-protect
+           (multiple-value-bind (table source) (rowpaint::rowpaint-read-colours path sum)
+             (is = 400 (hash-table-count table))
+             (is eq :state source))
+        (sb-int:unencapsulate 'tuatara:state-journal-lines 'counted))
+      (is = 0 whole "journals held whole as a list of lines"))))
+
+(define-test (rowpaint long-journal-written-again-shorter-when-read)
+  ;; a journal past twice what its colours need and its slack is written again with those alone as it is read
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "r/long.log")) (sum (rowpaint-test-sum))
+           (journal (rowpaint::rowpaint-journal-path sum)))
+      (tuatara:state-journal-append
+       journal (append (loop for line below 400 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000"))
+                       (loop for line from 1 below 400 collect (rowpaint::rowpaint-clear-line line))))
+      (multiple-value-bind (table source) (rowpaint::rowpaint-read-colours path sum)
+        (is = 1 (hash-table-count table))
+        (is equal '("#ffffff" . "#000000") (gethash 0 table))
+        (is eq :state source))
+      (is = 1 (length (tuatara:state-journal-lines journal))))))
+
+(define-test (rowpaint large-change-kept-as-lines-made-as-written)
+  ;; a change of many lines hands its journal's lines over as a function making them as they are written, never
+  ;; as a list holding them all
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "k/kept.log" (format nil "~{line ~d~%~}" (loop for k below 2000 collect k))))
+          (given '()))
+      (sb-int:encapsulate 'tuatara:keep-state-journal-lines 'given
+                          (lambda (function path lines &rest arguments)
+                            (push lines given)
+                            (apply function path lines arguments)))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (unwind-protect
+             (progn (rowpaint::rowpaint-change buffer state '((0 . 1999)) (constantly (cons "#ffffff" "#000000")))
+                    (rowpaint-test-paint buffer state '()))
+          (sb-int:unencapsulate 'tuatara:keep-state-journal-lines 'given))
+        (tuatara.buffer:kill-buffer buffer))
+      (is = 1 (length given))
+      (true (functionp (first given)) "the lines given as ~a" (type-of (first given)))
+      (let ((kept (rowpaint-test-colours path)))
+        (is = 2000 (length kept))
+        (is equal '(1999 "#ffffff" "#000000") (car (last kept)))))))
+
+(define-test (rowpaint manager-paints-only-the-samples-shown)
+  ;; a manager of more pairs than its window shows paints the samples in sight alone each frame, and looks only
+  ;; at the rows in sight for them
+  (with-rowpaint-test (dir)
+    (let ((most 0))
+      (loop for k below 12
+            do (multiple-value-bind (buffer state)
+                   (rowpaint-test-visit (rowpaint-test-file dir (format nil "many/~d.log" k)
+                                                            (format nil "~afile ~d~%" *rowpaint-sample* k)))
+                 (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+                 (tuatara.buffer:kill-buffer buffer)))
+      (sb-int:encapsulate 'rowpaint::rowpaint-highlights 'counted
+                          (lambda (function editor window rows)
+                            (let ((ranges (funcall function editor window rows)))
+                              (when (string= "*Rowpaint*" (tuatara:buffer-name (tuatara:window-buffer window)))
+                                (setf most (max most (length ranges))))
+                              ranges)))
+      (unwind-protect
+           (let ((manager (rowpaint-test-manager (rowpaint-test-file dir "many/here.log") '())))
+             ;; the rows in sight alone looked at for samples, not the 100 and more below them
+             (true (< 0 (hash-table-count (tuatara:buffer-local manager 'rowpaint::rowpaint-samples)) 60))
+             (tuatara.buffer:kill-buffer manager))
+        (sb-int:unencapsulate 'rowpaint::rowpaint-highlights 'counted))
+      (true (plusp most) "samples painted")
+      (true (<= most 80) "~:d ranges painted in a frame of 40 rows" most))))
+
+;;; Work in turn
+
+(define-test (rowpaint beside-colours-carried-in-off-the-editor-thread)
+  ;; the first change of many colours from beside the file carries them into the journal, made in the background
+  (with-rowpaint-test (dir)
+    (let* ((text (format nil "~a~{more ~d~%~}" *rowpaint-sample* (loop for i below 30 collect i)))
+           (path (rowpaint-test-beside dir "c/carried.log"
+                                       (loop for line from 1 to 50
+                                             collect (format nil "+~c~d~c#ffffff~c#aa0000" #\Tab line #\Tab #\Tab))
+                                       :text text))
+           (rowpaint::*rowpaint-now-most* 10)
+           (here sb-thread:*current-thread*) (made 0))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (sb-int:encapsulate 'rowpaint::rowpaint-table-journal 'thread
+                            (lambda (function &rest arguments)
+                              (when (eq sb-thread:*current-thread* here) (incf made))
+                              (apply function arguments)))
+        (unwind-protect (rowpaint-test-paint buffer state '((55 "#000000" "#ffffff")))
+          (sb-int:unencapsulate 'rowpaint::rowpaint-table-journal 'thread))
+        (tuatara.buffer:kill-buffer buffer))
+      (is = 0 made "the colours from beside made into lines on the editor's thread")
+      (let ((kept (rowpaint-test-colours path)))
+        (is = 51 (length kept))
+        (is equal '(55 "#000000" "#ffffff") (assoc 55 kept))))))
+
+(define-test (rowpaint clear-all-asked-without-a-stale-count)
+  ;; asked to clear every line while a change is still being made, the question names no count it cannot know
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "a/all.log")) (asked '()))
+      (sb-int:encapsulate 'tuatara:y-or-n-p* 'asked
+                          (lambda (function prompt &rest arguments)
+                            (declare (ignore function arguments))
+                            (push prompt asked)
+                            nil))
+      (unwind-protect
+           (rowpaint-test-keys path "C-c P C"
+                               :before (lambda (buffer)
+                                         (let ((state (rowpaint::rowpaint-state buffer)))
+                                           (rowpaint-test-paint buffer state '((1 "#ffffff" "#000000")
+                                                                               (2 "#ffffff" "#000000")))
+                                           ;; a large change under way
+                                           (setf (rowpaint::rowpaint-state-busy state) t))))
+        (sb-int:unencapsulate 'tuatara:y-or-n-p* 'asked))
+      (is = 1 (length asked))
+      (false (search "2 lines" (first asked)) "~a" (first asked))
+      (true (search "every painted line" (first asked)) "~a" (first asked)))))
+
+(define-test (rowpaint pair-given-while-colours-are-read-in-kept)
+  ;; a pair given in the manager while colours are being read in waits its turn, and is shown and kept after
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "p/given.log"))
+           (from (rowpaint-test-file dir "p/in.rowpaint"
+                                     (format nil "# tuatara-rowpaint 1~%# sha256 ~a~%+~c4~c#00ff00~c#000000~%"
+                                             (rowpaint-test-sum) #\Tab #\Tab #\Tab))))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint::rowpaint-import-later buffer state from)
+        (rowpaint::rowpaint-manager-change-live buffer state '(1) (constantly '("#123456")))
+        (rowpaint-test-paint buffer state '())
+        (is equal '("#123456") (gethash 1 (rowpaint::rowpaint-state-pairs state)))
+        (is equal '("#00ff00" . "#000000") (gethash 3 (rowpaint::rowpaint-state-table state)))
+        (tuatara.buffer:kill-buffer buffer))
+      (multiple-value-bind (table pairs) (rowpaint-test-kept *rowpaint-sample*)
+        (is equal '("#123456") (gethash 1 pairs))
+        (is equal '("#00ff00" . "#000000") (gethash 3 table))))))
+
+(define-test (rowpaint beside-pairs-alone-said-for-what-they-are)
+  ;; a file of pairs alone beside a file is said to be one, not a file of colours for another version
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "o/own.log")) (pairs (make-hash-table)) (said ""))
+      (setf (gethash 1 pairs) '("#ff0000"))
+      (rowpaint-test-file dir "o/own.log.rowpaint" (rowpaint::rowpaint-pairs-text pairs))
+      (with-messages-said (messages)
+        (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+          (let ((note (or (rowpaint::rowpaint-state-note state) "")))
+            (true (search "pairs of colours alone" note) "~a" note)
+            (false (search "another version" note) "~a" note))
+          (tuatara.buffer:kill-buffer buffer))
+        (setf said (messages)))
+      (true (search "pairs of colours alone" said) "~a" said))))
+
+(define-test (rowpaint hidden-colours-stay-hidden-when-a-change-fails)
+  ;; colours hidden are shown again by a change made, never by one that failed
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "h/hidden.log")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (setf (tuatara:buffer-local buffer 'rowpaint::rowpaint-hidden) t)
+        (ignore-errors (rowpaint::rowpaint-change buffer state (list 3) (lambda (had) (declare (ignore had))
+                                                                           (error "a change that fails"))))
+        (true (tuatara:buffer-local buffer 'rowpaint::rowpaint-hidden))
+        (rowpaint-test-paint buffer state '((4 "#ffffff" "#000000")))
+        (false (tuatara:buffer-local buffer 'rowpaint::rowpaint-hidden))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint copy-out-directory-found-in-the-background)
+  ;; where colours are offered to be written or read is worked out away from the editor's thread, a drive that does
+  ;; not answer never holding it, and the question comes up once it is known
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "w/where.log")) (here sb-thread:*current-thread*) (threads '()) (asked '()))
+      (sb-int:encapsulate 'tuatara.defaults::copy-out-directory 'seen
+                          (lambda (function &rest arguments)
+                            (push sb-thread:*current-thread* threads)
+                            (apply function arguments)))
+      (sb-int:encapsulate 'tuatara:read-native-path 'asked
+                          (lambda (function prompt &rest arguments)
+                            (declare (ignore function arguments))
+                            (push prompt asked)
+                            nil))
+      (unwind-protect
+           (rowpaint-test-keys path (list "C-c P 1" "C-c P e" (lambda () (rowpaint-test-settle (lambda () asked)))
+                                          :tick "C-c P i" (lambda () (rowpaint-test-settle (lambda () (cdr asked))))
+                                          :tick))
+        (sb-int:unencapsulate 'tuatara:read-native-path 'asked)
+        (sb-int:unencapsulate 'tuatara.defaults::copy-out-directory 'seen))
+      (is = 2 (length asked) "~s" asked)
+      (is = 2 (length threads))
+      (false (member here threads) "worked out on the editor's thread"))))
