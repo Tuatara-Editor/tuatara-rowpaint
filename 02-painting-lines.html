@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.62 and later</small>
+<small>for Tuatara 0.90.60 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -49,9 +49,6 @@ cannot reach past the part shown, so nothing outside it is touched either.</p>
 <h2 id="clearing-and-listing"><span class="num">2.4</span> Clearing and listing</h2>
 <p><kbd>C-c P c</kbd> takes the colours off the selected lines, or the line the cursor is
 on. <kbd>C-c P C</kbd> takes them off every line of the file, after asking.</p>
-<p><kbd>C-c P t</kbd> hides the colours of this buffer's lines, or shows them again. They
-stay kept as they are, and painting or clearing lines shows them again. It
-holds for this buffer alone, until it is killed.</p>
 <p><kbd>C-c P l</kbd> lists the painted lines with their numbers, their colours and the
 start of their text. <kbd>RET</kbd> on one goes to that line. A file of more than
 2,000 painted lines lists the first 2,000, and the heading says how many
@@ -59,22 +56,14 @@ there are in all.</p>
 <p>Painting or clearing more than 10,000 lines at once, or listing that many,
 is done in the background, the letter <code>P</code> lit in the mode line meanwhile;
 the lines change colour once it is done, and the commands you give meanwhile
-follow in order. Clearing looks only at the painted lines in the selection,
-however many lines it holds, and a large clear runs in the background too.
-Painting refuses a selection of more than 1,000,000 lines, each painted line
-being kept in memory, and says so: <code>More than 1,000,000 lines, each painted
-line kept in memory: nothing painted</code>.</p>
+follow in order.</p>
 <h2 id="when-nothing-is-painted-yet"><span class="num">2.5</span> When nothing is painted yet</h2>
 <p>The colours of a file are found by its SHA-256 sum, so the file must be
 summed first. rowpaint does that by itself, in the background, only when the
 file may have colours: a file of colours lies beside it, colours are kept for
 a file of this path and size, or it was summed already in this session. Any
-other file is summed the first time you use a rowpaint command on it: the
-echo area says <code>Summing NAME: done once its colours are read</code>, and the paint,
-clear, list or export you asked for is done then, on the lines chosen when you
-gave it. If the buffer was changed meanwhile it is dropped, and the echo area
-says <code>nothing done to NAME, changed while it was summed</code>. Only the last such
-command waits. The
+other file is summed the first time you use a rowpaint command on it: that
+command then says to wait, and you run it again once the sum is made. The
 letter <code>P</code> is lit in the mode line while a file is summed, and a large file
 takes a moment. Until the sum is known no colours are shown.</p>
 <p>rowpaint paints only a buffer whose text is the file's own octets. A view made
