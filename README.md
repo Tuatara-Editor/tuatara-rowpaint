@@ -3,9 +3,9 @@
 Read the manual at
 <https://tuatara-editor.github.io/tuatara-rowpaint/>.
 
-Paint the lines of any file in colours of your own, a text colour and a
-ground given as `#RRGGBB`, as a reader marks a page. One of the Tuatara
-project's packages, not part of the editor.
+Paint the lines of any file, or text in them, in colours of your own, a text
+colour and a ground given as `#RRGGBB`, as a reader marks a page. One of the
+Tuatara project's packages, not part of the editor.
 
 The colours are kept for you alone in Tuatara's state directory, by the
 file's SHA-256 sum. A copy of the file anywhere shows the same colours, and a
@@ -16,17 +16,17 @@ read as data when the state directory has none.
 
 | Key              | What it does                                    |
 |------------------|-------------------------------------------------|
-| `C-c P p`        | Paint the selected lines, or the line here      |
+| `C-c P p`        | Paint the selected text or lines, or this line  |
 | `C-c P 1` to `9` | Paint them with a numbered pair of colours      |
-| `C-c P c`        | Take the colours off the selected lines         |
+| `C-c P c`        | Take the colours off the selection              |
 | `C-c P C`        | Take the colours off every line, after asking   |
 | `C-c P t`        | Hide the colours of this buffer, or show them   |
-| `C-c P l`        | List the painted lines and go to one            |
+| `C-c P l`        | List the painted lines and text, go to one      |
 | `C-c P m`        | The manager: pairs, and every file with colours |
 | `C-c P e`        | Copy the colours out to a file                  |
 | `C-c P i`        | Read colours back from a file                   |
 
-Only the lines shown are painted or cleared: lines a search filter or a fold
+Only what is shown is painted or cleared: lines a search filter or a fold
 hides are left as they are. The manual says how colours are asked for, where
 they are kept, and the format of a file of colours.
 

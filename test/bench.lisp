@@ -1,17 +1,17 @@
 ;;;; test/bench.lisp --- rowpaint's speed benchmarks on a large file, run by Tuatara's speed harness.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Run with the package loaded and Tuatara's test system, by the speed
-;;;; harness (speed-env.sh TREE REPOSITORY), which gives the SPEED-...
-;;;; functions used here and names the read-only test data in
-;;;; TUATARA_SPEED_DATA. One session on gigantic.csv, 160 x 50: the file
-;;;; summed with keys typed meanwhile; one line painted and cleared; 10,000
-;;;; lines at once; a million in the background, keys typed meanwhile; frames
-;;;; with every line in sight painted, at the start and at the end; the
-;;;; colours read back, keys typed meanwhile; the manager with many files of
+;;;; Run with the package loaded and Tuatara's test system, by the speed harness
+;;;; (speed-env.sh TREE REPOSITORY), which gives the SPEED-... functions used
+;;;; here and names the read-only test data in TUATARA_SPEED_DATA. One session
+;;;; on gigantic.csv, 160 x 50: the file summed with keys typed meanwhile; one
+;;;; line painted and cleared; 10,000 lines at once; a million in the
+;;;; background, keys typed meanwhile, and the size of the journal they are kept
+;;;; in; frames with every line in sight painted, at the start and at the end;
+;;;; the colours read back, keys typed meanwhile; the manager with many files of
 ;;;; colours kept; the processor at rest. Colours are kept only in the tests'
-;;;; state directory. Each figure is printed on a SPEED line beside its
-;;;; budget, with OVER when it is past it.
+;;;; state directory. Each figure is printed on a SPEED line beside its budget,
+;;;; with OVER when it is past it.
 
 (in-package #:tuatara.tests)
 
@@ -86,13 +86,13 @@ no wait on the editor's thread."
   "The milliseconds and octets ROWPAINT-RANGES takes for a frame of 50 lines
 from LINE of the large file, the least of 1,000 frames' average."
   (let* ((buffer *rowpaint-bench-buffer*)
-         (table (rowpaint::rowpaint-state-table (rowpaint-bench-state)))
+         (colours (rowpaint::rowpaint-state-colours (rowpaint-bench-state)))
          (from (tuatara.buffer:buffer-goto-line buffer line))
          (to (tuatara.buffer:buffer-goto-line buffer (+ line 50))))
-    (rowpaint::rowpaint-ranges buffer table from to)
+    (rowpaint::rowpaint-ranges buffer colours from to)
     (tuatara.bench::wait-for-others-quiet)
     (let ((t0 (tuatara.bench::monotonic-seconds)) (b0 (tuatara.bench::bytes-consed)))
-      (loop repeat 1000 do (rowpaint::rowpaint-ranges buffer table from to))
+      (loop repeat 1000 do (rowpaint::rowpaint-ranges buffer colours from to))
       (values (/ (speed-ms t0) 1000) (round (- (tuatara.bench::bytes-consed) b0) 1000)))))
 
 (defun rowpaint-bench-make-kept (count)
@@ -114,7 +114,7 @@ a pair of their own each, into the state directory rowpaint keeps them in."
         (many-paint (list nil)) (many-clear (list nil)) (million (list nil)) (during-million (list nil))
         (start-frames (list nil)) (start-pages (list nil)) (end-frames (list nil)) (end-pages (list nil))
         (hidden-frames (list nil)) (read-keys (list nil)) (manager-open (list nil)) (manager-frames (list nil))
-        (manager-pages (list nil)) (renders '()) (summed-at nil) (read-at nil))
+        (manager-pages (list nil)) (renders '()) (summed-at nil) (kept-at nil) (read-at nil))
     (flet ((work (function) (list function :tick))
            (alternate (n a b) (loop for k below n collect (if (evenp k) a b))))
       (append
@@ -170,11 +170,14 @@ a pair of their own each, into the state directory rowpaint keeps them in."
        (speed-key-steps '("C-c P 8") million)
        (work (lambda () (setf *rowpaint-bench-time* (tuatara.bench::monotonic-seconds))))
        (speed-key-steps (alternate 600 "C-n" "C-p") during-million
-                        :pause 0.03 :collect nil :before (lambda () (not (rowpaint-bench-kept-p))))
+                        :pause 0.03 :collect nil
+                        :before (lambda ()
+                                  (or (not (rowpaint-bench-kept-p))
+                                      (progn (unless kept-at (setf kept-at (speed-ms *rowpaint-bench-time*))) nil))))
        (work (lambda ()
                (rowpaint-bench-settle #'rowpaint-bench-kept-p)
                (format t "~&SPEED rowpaint a million lines painted and kept in ~,1f s~%"
-                       (/ (speed-ms *rowpaint-bench-time*) 1000))
+                       (/ (or kept-at (speed-ms *rowpaint-bench-time*)) 1000))
                (rowpaint-bench-keys "a million lines asked" million 8 :kib-budget 1024)
                (rowpaint-bench-keys "keys while a million are painted and kept" during-million 16 :p95-budget 8)
                (let ((lines (rowpaint-bench-lines)))
@@ -182,7 +185,10 @@ a pair of their own each, into the state directory rowpaint keeps them in."
        (list "C-c P 7" :tick)
        (work (lambda () (rowpaint-bench-settle #'rowpaint-bench-kept-p)
                (format t "~&SPEED rowpaint painted lines: ~:d~%"
-                       (hash-table-count (rowpaint::rowpaint-state-table (rowpaint-bench-state))))))
+                       (rowpaint::rowpaint-painted-count (rowpaint::rowpaint-state-colours (rowpaint-bench-state))))
+               (let ((journal (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum (rowpaint-bench-state)))))
+                 (format t "~&SPEED rowpaint journal: ~:d octets~%"
+                         (with-open-file (stream journal :element-type '(unsigned-byte 8)) (file-length stream))))))
        ;; a. frames with every line in sight painted, at the start and at the end
        (list "M-<" :tick)
        (speed-key-steps (alternate 40 "C-n" "C-p") start-frames)
@@ -219,7 +225,7 @@ a pair of their own each, into the state directory rowpaint keeps them in."
        (work (lambda ()
                (rowpaint-bench-settle (lambda () (member (rowpaint-bench-status) '(:ready :none))))
                (format t "~&SPEED rowpaint colours read back: ~:d lines in ~,1f s (status ~(~a~))~%"
-                       (hash-table-count (rowpaint::rowpaint-state-table (rowpaint-bench-state)))
+                       (rowpaint::rowpaint-painted-count (rowpaint::rowpaint-state-colours (rowpaint-bench-state)))
                        (/ (or read-at (speed-ms *rowpaint-bench-time*)) 1000) (rowpaint-bench-status))
                (rowpaint-bench-keys "keys while read back" read-keys 16 :p95-budget 8)))
        ;; d. the manager with many files of colours kept

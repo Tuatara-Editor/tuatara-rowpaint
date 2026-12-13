@@ -1,21 +1,24 @@
 ;;;; commands.lisp --- rowpaint's commands: paint, clear, list, copy out and read back the colours of a file's lines.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Painting and clearing act on the lines the selection touches, or on the
-;;;; line point is on, and only on those shown: lines search filters or folds
-;;;; hide are left as they are. A change shows at once and is kept in the
-;;;; background, in the state directory alone.
+;;;; Painting and clearing act on each cursor's selection, or on the line
+;;;; point is on: a selection of whole lines and a line with nothing selected
+;;;; paint lines, selected text paints that text alone. Only what is shown is
+;;;; acted on: what search filters or folds hide is left as it is. A change
+;;;; shows at once and is kept in the background, in the state directory alone.
 
 (in-package #:rowpaint)
 
 (defparameter *rowpaint-most-lines* 1000000
-  "The most lines one command paints at once, each painted line kept in memory:
-a selection of more is refused, said. Clearing has no such bound.")
+  "The most lines one command paints at once, the lines of all its selections
+together, a line whose text alone is painted counted too: a selection of more
+is refused, said. Clearing has no such bound.")
 
 (defparameter *rowpaint-now-most* 10000
-  "The most lines a change of colours, or the list of painted lines, may touch
-to be made at once; one touching more is made in the background, shown once
-made.")
+  "The most ranges of lines and pieces of text a change of colours may name,
+and the most runs of lines painted alike and pieces of painted text the file's
+colours may hold, for the change to be made at once; past either it is made in
+the background, shown once made.")
 
 (defparameter *rowpaint-list-most* 2000
   "The most painted lines the list of them shows: the first in the file, its
@@ -69,20 +72,23 @@ was changed meanwhile."
     (when state
       (funcall function state))))
 
-(defmacro rowpaint-with-ready-state ((buffer state &optional lines) &body body)
+(defmacro rowpaint-with-ready-state ((buffer state &optional acted) &body body)
   "Run BODY with BUFFER bound to the buffer at hand and STATE to its
 ROWPAINT-STATE once its colours may be changed (ROWPAINT-WHEN-READY); with
-LINES, a name or (NAME MOST), NAME bound to the lines the command acts on as
-it is given (ROWPAINT-ACTED-LINES, no more than MOST, *ROWPAINT-MOST-LINES*
-unless given, NIL for no bound), and only when there are some."
-  (let ((most (if (consp lines) (second lines) '*rowpaint-most-lines*))
-        (lines (if (consp lines) (first lines) lines)))
+ACTED, (LINES PIECES) or (LINES PIECES MOST), LINES and PIECES bound to the
+lines and the pieces of text the command acts on as it is given
+\(ROWPAINT-ACTED-LINES, no more than MOST, *ROWPAINT-MOST-LINES* unless
+given, NIL for no bound), and only when there are some; the selections they
+were taken from end then (DROP-SELECTIONS), once BODY has run when it runs at
+once, the cursors staying where they are."
+  (destructuring-bind (&optional lines pieces (most '*rowpaint-most-lines*)) acted
     (if lines
-        ;; the lines asked for, told when the command is given
-        `(let* ((,buffer (current-buffer))
-                (,lines (rowpaint-acted-lines ,buffer :most ,most)))
-           (when ,lines
-             (rowpaint-when-ready ,buffer (lambda (,state) (declare (ignorable ,state)) ,@body))))
+        ;; what is asked for, told when the command is given
+        `(let ((,buffer (current-buffer)))
+           (multiple-value-bind (,lines ,pieces) (rowpaint-acted-lines ,buffer :most ,most)
+             (when (or ,lines ,pieces)
+               (rowpaint-when-ready ,buffer (lambda (,state) (declare (ignorable ,state)) ,@body))
+               (drop-selections ,buffer))))
         `(let ((,buffer (current-buffer)))
            (rowpaint-when-ready ,buffer (lambda (,state) (declare (ignorable ,state)) ,@body))))))
 
@@ -113,29 +119,87 @@ bound). Complexity: O(parts log n)."
                  (when (<= first last) (push (cons first last) ranges))))
       (nreverse ranges))))
 
+(defun rowpaint-whole-lines-p (buffer start end)
+  "True when the text of BUFFER from START below END is whole lines: START
+at a line's start and END at one or at a line's end, the line end itself
+left out, past START. Complexity: O(log n)."
+  (and (< start end) (= start (buffer-line-start buffer start))
+       (or (= end (buffer-line-start buffer end)) (= end (buffer-line-end buffer end)))))
+
+(defun rowpaint-selected-pieces (buffer start end &optional most)
+  "The pieces of text of BUFFER from START below END that are shown, those
+neither search filters nor folds hide (UNHIDDEN-PARTS), as two values: a list
+of (FIRST . LAST), the places (ROWPAINT-POSITION) of the first character and
+the last of each piece, in order, a line end ending a piece left out of it, so
+that a piece of a line end alone is none; and on how many lines they fall.
+:UNKNOWN when the lines of a large file are still being counted, :TOO-MANY
+when there are more than MOST lines (NIL for no bound), or :TOO-FAR when a
+line or a column is past those painted text may have
+\(+ROWPAINT-LINE-COLUMNS+), told before any piece is made. Complexity:
+O(parts log n), and the columns of lines not yet counted read."
+  (let ((pieces '()) (count 0) (far (1- +rowpaint-line-columns+)))
+    (loop for (from . to) in (unhidden-parts buffer start end)
+          do (let ((to (if (and (< from to) (= to (buffer-line-start buffer to))) (1- to) to)))
+               (when (< from to)
+                 (let ((line (buffer-known-line-number buffer from))
+                       (last-line (buffer-known-line-number buffer to)))
+                   (unless (and line last-line) (return-from rowpaint-selected-pieces :unknown))
+                   (incf count (1+ (- last-line line)))
+                   (when (and most (> count most)) (return-from rowpaint-selected-pieces :too-many))
+                   (let ((column (buffer-column buffer from)) (last-column (1- (buffer-column buffer to))))
+                     (when (or (> last-line far) (> column far) (> last-column far))
+                       (return-from rowpaint-selected-pieces :too-far))
+                     ;; a last column of -1, for an empty line, is the end of the line before
+                     (push (cons (rowpaint-position line column) (rowpaint-position last-line last-column)) pieces))))))
+    (values (nreverse pieces) count)))
+
 (defun rowpaint-acted-lines (buffer &key (most *rowpaint-most-lines*))
-  "The lines (from 0) a command acts on in BUFFER, as ranges (FIRST . LAST):
-those the selection touches, or the line point is on, that are shown; NIL,
-said, when there are none, more than MOST (NIL for no bound) or they cannot
-be told now. Point after the last line end of the text, or in an empty text,
-is on no line."
-  (multiple-value-bind (start end) (selected-lines buffer)
-    (unless start
-      (setf start (buffer-line-start buffer (buffer-point buffer))
-            end (min (buffer-size buffer) (1+ start))))
-    (let ((lines (if (< start (buffer-size buffer))
-                     (rowpaint-shown-lines buffer start (max end (1+ start)) most)
-                     ;; past the last line end: the empty line there is none of the file's
-                     nil)))
-      (case lines
-        (:unknown (message "The lines of this file are still being counted: try again in a moment") nil)
-        (:too-many (message "More than ~:d lines, each painted line kept in memory: nothing painted" most) nil)
-        ((nil) (message "No line shown there: nothing done") nil)
-        (t lines)))))
+  "What a command acts on in BUFFER, for each selection MAP-SELECTIONS gives,
+as two values: the lines (from 0), as ranges (FIRST . LAST), of selections of
+whole lines and of the line each cursor selecting nothing is on; and the
+pieces of selected text that are not whole lines, a list of (FIRST . LAST)
+\(ROWPAINT-SELECTED-PIECES). Only what is shown counts. Both NIL, said, when
+there is nothing, more than MOST lines (NIL for no bound), text past the line
+or column painted text may have, or it cannot be told now. Point after the
+last line end of the text, or in an empty text, is on no line."
+  (let ((ranges '()) (pieces '()) (count 0) (size (buffer-size buffer)))
+    (flet ((fail (words) (message "~a" words) (return-from rowpaint-acted-lines (values nil nil)))
+           (left () (and most (- most count))))
+      (flet ((unknown () (fail "The lines of this file are still being counted: try again in a moment"))
+             (too-many () (fail (format nil "More than ~:d lines selected: nothing painted"
+                                        most))))
+        (flet ((lines (start end)
+                 ;; past the last line end: the empty line there is none of the file's
+                 (when (< start size)
+                   (let ((found (rowpaint-shown-lines buffer start (max end (1+ start)) (left))))
+                     (case found
+                       (:unknown (unknown))
+                       (:too-many (too-many))
+                       (t (loop for (first . last) in found do (incf count (1+ (- last first))))
+                          (dolist (range found) (push range ranges)))))))
+               (text (start end)
+                 (multiple-value-bind (found lines) (rowpaint-selected-pieces buffer start end (left))
+                   (case found
+                     (:unknown (unknown))
+                     (:too-many (too-many))
+                     (:too-far (fail (format nil "Text past line or column ~:d cannot be painted: nothing painted"
+                                             (1- +rowpaint-line-columns+)))))
+                   (incf count lines)
+                   (setf pieces (revappend found pieces)))))
+          (map-selections (lambda (start end kind)
+                            (case kind
+                              (:lines (lines start end))
+                              (:point (let ((start (buffer-line-start buffer start)))
+                                        (lines start (min size (1+ start)))))
+                              (t (if (rowpaint-whole-lines-p buffer start end) (lines start end) (text start end)))))
+                          buffer))))
+    (if (or ranges pieces)
+        (values (nreverse ranges) (nreverse pieces))
+        (progn (message "No line shown there: nothing done") (values nil nil)))))
 
 (defun rowpaint-keep (buffer state lines)
   "Have LINES, journal lines, a list or a function giving them made as they are
-written (ROWPAINT-CHANGES-JOURNAL), added to the journal of the colours of
+written (ROWPAINT-RUNS-JOURNAL), added to the journal of the colours of
 STATE, BUFFER's file, in the state directory, in the background
 \(KEEP-STATE-JOURNAL-LINES), with a line telling which file it is of; said
 when they could not be kept. From then on the journal is where the colours
@@ -145,10 +209,9 @@ kept, so that the journal holds them too: those taken before the change, in
 turn (ROWPAINT-STATE-BASE), else taken now; for a write begun before the one
 that first carried them is known to be kept (it may have failed), taken from
 the colours as they are then, so that no change is lost. They are taken as a
-pair for each painted line and made into lines as they are written
-\(ROWPAINT-TABLE-JOURNAL). Complexity: O(LINES), O(painted lines) for the
-first change of colours from beside the file whose lines were not taken in
-turn, and for each such later write."
+line for each pair naming its runs (ROWPAINT-COLOURS-JOURNAL). Complexity:
+O(LINES), O(runs) for the first change of colours from beside the file whose
+lines were not taken in turn, and for each such later write."
   (let ((before (rowpaint-state-source state))
         (base (rowpaint-state-base state))
         (path (rowpaint-state-path state)) (size (rowpaint-state-size state)) (sum (rowpaint-state-sum state)))
@@ -163,13 +226,13 @@ turn, and for each such later write."
                                          (let ((base (if (functionp base)
                                                          base
                                                          ;; none taken in turn, or the step that took them failed
-                                                         (rowpaint-table-journal (rowpaint-state-table state)
-                                                                                 (rowpaint-state-pairs state)))))
+                                                         (rowpaint-colours-journal (rowpaint-state-colours state)
+                                                                                   (rowpaint-state-pairs state)))))
                                            (lambda ()
                                              (if (eq base :given)
                                                  ;; the write that carried them may have failed
-                                                 (rowpaint-table-journal (rowpaint-state-table state)
-                                                                         (rowpaint-state-pairs state))
+                                                 (rowpaint-colours-journal (rowpaint-state-colours state)
+                                                                           (rowpaint-state-pairs state))
                                                  (shiftf base :given)))))
                               :on-failure (lambda (words) (message "The colours were not kept: ~a" words)))))
 
@@ -203,19 +266,19 @@ made first (ROWPAINT-MAKE-BASE). Complexity: O(steps waiting)."
 (defun rowpaint-make-base (buffer state)
   "Take the colours of STATE, BUFFER's file, read from the file beside it, as
 the journal's lines that carry them into its journal with the first change
-kept (ROWPAINT-STATE-BASE, ROWPAINT-TABLE-JOURNAL): a step in turn
+kept (ROWPAINT-STATE-BASE, ROWPAINT-COLOURS-JOURNAL): a step in turn
 \(ROWPAINT-IN-TURN), in the background for more than *ROWPAINT-NOW-MOST*
-painted lines, while nothing changes them. Complexity: O(painted lines) on the
-editor's thread up to *ROWPAINT-NOW-MOST*, else O(1)."
-  (let ((table (rowpaint-state-table state))
+runs, while nothing changes them. Complexity: O(runs) on the editor's thread
+up to *ROWPAINT-NOW-MOST*, else O(1)."
+  (let ((colours (rowpaint-runs-snapshot (rowpaint-state-colours state)))
         (pairs (rowpaint-table-copy (or (rowpaint-state-pairs state) (make-hash-table)))))
     (flet ((made (lines)
              (when (eq (rowpaint-state-base state) :making)
                (setf (rowpaint-state-base state) lines))))
-      (if (<= (hash-table-count table) *rowpaint-now-most*)
-          (made (rowpaint-table-journal table pairs))
+      (if (<= (rowpaint-runs-count colours) *rowpaint-now-most*)
+          (made (rowpaint-colours-journal colours pairs))
           (rowpaint-step-later buffer state "reading the colours beside the file"
-                               (lambda () (rowpaint-table-journal table pairs))
+                               (lambda () (rowpaint-colours-journal colours pairs))
                                #'made)))))
 
 (defun rowpaint-step-later (buffer state words work then)
@@ -232,28 +295,45 @@ failed. Returns at once."
                     (go-on)))
                 :failed (lambda (why) (go-on) (message "rowpaint: ~a" why)))))
 
-(defun rowpaint-lines-count (lines table)
-  "How many lines LINES names (ROWPAINT-CHANGE-TABLE), TABLE's lines for :ALL.
-Complexity: O(ranges)."
-  (if (eq lines :all)
-      (hash-table-count table)
-      (loop for each in lines sum (if (consp each) (1+ (- (cdr each) (car each))) 1))))
+(defun rowpaint-change-at-once-p (colours lines &optional pieces)
+  "True when a change of LINES and PIECES (ROWPAINT-CHANGE-RUNS) of COLOURS,
+a file's colours, is made at once: LINES and PIECES name no more than
+*ROWPAINT-NOW-MOST* ranges and pieces together, and COLOURS holds no more
+runs of lines and pieces of text together. Complexity: O(LINES + PIECES)."
+  (and (<= (+ (rowpaint-runs-count colours) (rowpaint-runs-count colours t)) *rowpaint-now-most*)
+       (or (eq lines :all) (<= (+ (length lines) (length pieces)) *rowpaint-now-most*))))
+
+(defun rowpaint-change-colours (colours lines function &optional pieces)
+  "Change COLOURS, a file's colours, as ROWPAINT-CHANGE-RUNS does for LINES,
+FUNCTION and PIECES (a list of (FIRST . LAST), places in the text): a list of the journal's
+lines for what changed, a function giving them (ROWPAINT-RUN-CHANGES-JOURNAL)
+or NIL for nothing; how many lines changed; the pairs LINES and PIECES are
+now shown in, painted text judged on the line under it
+\(ROWPAINT-SHOWN-PAIRS); and on how many lines the painted text changed.
+Complexity: that of ROWPAINT-CHANGE-RUNS and of ROWPAINT-SHOWN-PAIRS."
+  (multiple-value-bind (changes count deltas pairs text-changes text-count)
+      (rowpaint-change-runs colours lines function (or pieces #()))
+    (declare (ignore deltas pairs))
+    (list (and (or changes text-changes) (rowpaint-run-changes-journal changes text-changes))
+          count
+          (rowpaint-shown-pairs colours (if (eq lines :all) :all (rowpaint-ranges-in-order lines))
+                                (rowpaint-ranges-in-order (or pieces #())))
+          text-count)))
 
 (defun rowpaint-changed (buffer state made then)
-  "Take in MADE, what ROWPAINT-CHANGE-TABLE gave for a change of the colours of
-STATE, BUFFER's file: colours hidden in BUFFER (\\[rowpaint-toggle]) shown
-again, and when lines changed, counted (ROWPAINT-STATE-COUNTS), kept in the
-background (ROWPAINT-KEEP) and the manager drawn again; then THEN, when given,
-called with how many changed and the pairs they are painted in.
-Complexity: O(pairs) and the lines to keep handed over."
+  "Take in MADE, what ROWPAINT-CHANGE-COLOURS gave for a change of the colours
+of STATE, BUFFER's file: colours hidden in BUFFER (\\[rowpaint-toggle]) shown
+again, and when lines or text changed, kept in the background (ROWPAINT-KEEP)
+and the manager drawn again; then THEN, when given, called with how many
+lines changed, the pairs they are shown in and on how many lines the
+painted text changed. Complexity: O(1) and the lines to keep handed over."
   (setf (buffer-local buffer 'rowpaint-hidden) nil)
-  (destructuring-bind (lines count deltas pairs) made
+  (destructuring-bind (lines count pairs text-count) made
     (when lines
-      (maphash (lambda (colours by) (rowpaint-count-colours state colours by)) deltas)
       (rowpaint-keep buffer state lines)
       (rowpaint-colours-changed))
     (when then
-      (funcall then count pairs))))
+      (funcall then count pairs text-count))))
 
 (define-command rowpaint-toggle (:cursors :once)
   "Hide the colours of this buffer's lines, or show them again. They stay kept
@@ -263,45 +343,41 @@ alone, until it is killed."
          (hidden (setf (buffer-local buffer 'rowpaint-hidden) (not (buffer-local buffer 'rowpaint-hidden)))))
     (message "The colours of ~a are ~:[shown~;hidden~]" (buffer-name buffer) hidden)))
 
-(defun rowpaint-change (buffer state lines colours &key then painted-only)
-  "Give LINES of STATE, BUFFER's file, the colours COLOURS gives for each, in
-turn after the changes asked before (ROWPAINT-IN-TURN, ROWPAINT-CHANGE-NOW for
-LINES, COLOURS, THEN and PAINTED-ONLY). Colours hidden in BUFFER
-\(\\[rowpaint-toggle]) are shown again once the change is made. Complexity:
-O(1) when work waits, else that of ROWPAINT-CHANGE-NOW."
-  (rowpaint-in-turn state (lambda () (rowpaint-change-now buffer state lines colours then painted-only)) buffer))
+(defun rowpaint-change (buffer state lines colours &key then pieces)
+  "Give LINES and PIECES of STATE, BUFFER's file, the colours COLOURS gives for
+each, in turn after the changes asked before (ROWPAINT-IN-TURN,
+ROWPAINT-CHANGE-NOW for LINES, COLOURS, THEN and PIECES). Colours hidden in
+BUFFER (\\[rowpaint-toggle]) are shown again once the change is made.
+Complexity: O(1) when work waits, else that of ROWPAINT-CHANGE-NOW."
+  (rowpaint-in-turn state (lambda () (rowpaint-change-now buffer state lines colours then pieces)) buffer))
 
-(defun rowpaint-change-now (buffer state lines colours then painted-only)
-  "Give LINES of STATE, BUFFER's file, the colours COLOURS gives for each
-\(ROWPAINT-CHANGE-TABLE for LINES, COLOURS and PAINTED-ONLY, true when only
-painted lines change), as a step in turn (ROWPAINT-IN-TURN): shown, counted
-and kept (ROWPAINT-CHANGED), then THEN, when given, called with how many lines
-changed and the pairs they are painted in. Up to *ROWPAINT-NOW-MOST* lines are
-changed at once; more in the background as a job, on a copy of the colours,
-which then stands for them. Complexity: O(LINES, or the painted lines when
-fewer and PAINTED-ONLY) on the editor's thread up to *ROWPAINT-NOW-MOST*, else
-O(ranges)."
+(defun rowpaint-change-now (buffer state lines colours then &optional pieces)
+  "Give LINES of STATE, BUFFER's file, a list of lines (from 0) and ranges
+\(FIRST . LAST) of them or :ALL, and PIECES, a list of pieces of text (FIRST .
+LAST) (ROWPAINT-ACTED-LINES), the colours COLOURS gives
+\(ROWPAINT-CHANGE-RUNS), as a step in turn (ROWPAINT-IN-TURN): shown and kept
+\(ROWPAINT-CHANGED) in one change, then THEN, when given, called with how
+many lines changed, the pairs they are shown in and on how many lines the
+painted text changed. Made at once while the ranges and pieces and the
+file's runs are few (ROWPAINT-CHANGE-AT-ONCE-P); else in the background as a
+job, on a copy of the colours, which then stands for them. Complexity: that
+of ROWPAINT-CHANGE-RUNS on the editor's thread for a change made at once,
+else O(1)."
   (labels ((change-step ()
-             (let ((table (rowpaint-state-table state)))
-               (if (<= (let ((count (rowpaint-lines-count lines table)))
-                         (if painted-only (min count (hash-table-count table)) count))
-                       *rowpaint-now-most*)
-                   (rowpaint-changed buffer state
-                                     (multiple-value-list (rowpaint-change-table table lines colours painted-only))
-                                     then)
-                   (rowpaint-step-later
-                    buffer state "painting lines"
-                    (lambda ()
-                      (let ((copy (rowpaint-table-copy table t)))
-                        (cons copy (multiple-value-list
-                                    (rowpaint-change-table copy lines colours painted-only)))))
-                    (lambda (made)
-                      (if (eq (rowpaint-state-table state) table)
-                          (progn (setf (rowpaint-state-table state) (car made))
-                                 (rowpaint-changed buffer state (cdr made) then))
-                          ;; the colours were replaced meanwhile: the change made on them next, before any
-                          ;; asked after it
-                          (push #'change-step (rowpaint-state-waiting state)))))))))
+             (let ((shown (rowpaint-state-colours state)))
+               (if (rowpaint-change-at-once-p shown lines pieces)
+                   (rowpaint-changed buffer state (rowpaint-change-colours shown lines colours pieces) then)
+                   (let ((copy (rowpaint-runs-snapshot shown)))
+                     (rowpaint-step-later
+                      buffer state "painting lines"
+                      (lambda () (rowpaint-change-colours copy lines colours pieces))
+                      (lambda (made)
+                        (if (eq (rowpaint-state-colours state) shown)
+                            (progn (setf (rowpaint-state-colours state) copy)
+                                   (rowpaint-changed buffer state made then))
+                            ;; the colours were replaced meanwhile: the change made on them next, before any
+                            ;; asked after it
+                            (push #'change-step (rowpaint-state-waiting state))))))))))
     (change-step)))
 
 (defun rowpaint-give-pair (buffer state digit fg bg)
@@ -343,8 +419,8 @@ an answer that is not one is refused, said."
           (t (refuse "~a is not a colour: write #RRGGBB" text)))))
 
 (defun rowpaint-contrast-words (pairs)
-  "Words saying that a pair of PAIRS, each (FG . BG), the colours lines are
-painted in, NIL standing for the window's own (the :default face's), stands
+  "Words saying that a pair of PAIRS, each (FG . BG), the colours lines or text
+are shown in, NIL standing for the window's own (the :default face's), stands
 less than *ROWPAINT-LEAST-CONTRAST* apart in contrast (CONTRAST-RATIO); NIL
 when none does or it cannot be told."
   (loop for (fg . bg) in pairs
@@ -357,116 +433,177 @@ when none does or it cannot be told."
                          (if (stringp ground) ground "the window's ground")
                          ratio *rowpaint-least-contrast*)))
 
-(defun rowpaint-paint-lines (buffer state lines fg bg words)
-  "Paint LINES (ROWPAINT-CHANGE) of STATE, BUFFER's file, with the text colour
-FG and the ground BG, each #rrggbb or NIL to leave the line's own; then say
-what WORDS, a function of how many lines changed, gives, or that a pair stands
-less than 3:1 apart (ROWPAINT-CONTRAST-WORDS)."
+(defun rowpaint-changed-words (count text-count &optional pieces)
+  "What changed, in words, COUNT lines and the painted text on TEXT-COUNT
+lines: \"3 lines\", \"text on 2 lines\" or both; with PIECES true,
+TEXT-COUNT pieces of text: \"2 pieces of text\"."
+  (format nil "~:[~:d line~:p~;~*~]~:[~; and ~]~:[~*~;~:[text on ~:d line~:p~;~:d piece~:p of text~]~]"
+          (and (zerop count) (plusp text-count)) count (and (plusp count) (plusp text-count))
+          (plusp text-count) pieces text-count))
+
+(defun rowpaint-paint-lines (buffer state lines pieces fg bg words)
+  "Paint LINES and PIECES (ROWPAINT-CHANGE) of STATE, BUFFER's file, with the
+text colour FG and the ground BG, each #rrggbb or NIL to leave the line's or
+the text's own; then say what WORDS, a function of what changed in words
+\(ROWPAINT-CHANGED-WORDS), gives, or that a pair stands less than 3:1 apart
+\(ROWPAINT-CONTRAST-WORDS). With no PIECES, text painted on the lines is taken
+away, and said so after WORDS' (ROWPAINT-TAKEN-WORDS)."
   (rowpaint-change buffer state lines (lambda (had) (cons (or fg (car had)) (or bg (cdr had))))
-                   :then (lambda (count pairs)
-                           (message "~a" (or (rowpaint-contrast-words pairs) (funcall words count))))))
+                   :pieces pieces
+                   :then (lambda (count pairs text-count)
+                           (let ((taken (and (null pieces) (plusp text-count))))
+                             (message "~a" (or (rowpaint-contrast-words pairs)
+                                               (format nil "~a~@[, ~a~]"
+                                                       (funcall words (rowpaint-changed-words
+                                                                       count (if taken 0 text-count)))
+                                                       (and taken (rowpaint-taken-words count text-count)))))))))
+
+(defun rowpaint-taken-words (count text-count)
+  "Words saying that the text painted on TEXT-COUNT of COUNT lines painted
+whole was taken away: \"its painted text taken away\", \"their ...\", or
+\"the painted text on 2 of them taken away\"."
+  (cond ((/= text-count count) (format nil "the painted text on ~:d of them taken away" text-count))
+        ((= count 1) "its painted text taken away")
+        (t "their painted text taken away")))
 
 (define-command rowpaint-paint (:cursors :once)
-  "Paint the lines the selection touches, or the line point is on, with a text
-colour and a ground of your own, each asked for as #RRGGBB, either left empty
-to leave that colour as it was. Only the lines shown are painted: those search
-filters or folds hide are left as they are. A pair that stands less than 3:1
-apart in contrast is painted all the same, and said. The colours are kept for
-you alone in Tuatara's state directory, by the file's SHA-256 sum, never
-beside the file: a copy of the file anywhere shows them, a changed file none."
-  (rowpaint-with-ready-state (buffer state lines)
+  "Paint each cursor's selection, or the line point is on, with a text colour
+and a ground of your own, each asked for as #RRGGBB, either left empty to
+leave that colour as it was. A selection of whole lines paints those lines;
+selected text paints that text alone, drawn over its lines' colours, its
+ground never past a line's end. Only what is shown is painted: what search
+filters or folds hide is left as it is. A pair that stands less than 3:1
+apart in contrast is painted all the same, and said; text is judged as shown,
+a colour left empty being its line's. The colours are kept for you alone in
+Tuatara's state directory, by the file's SHA-256 sum, never beside the file: a
+copy of the file anywhere shows them, a changed file none. The selections end
+once it is given, each cursor staying where it is."
+  (rowpaint-with-ready-state (buffer state (lines pieces))
     (let* ((fg (rowpaint-read-colour "Text colour"))
            (bg (rowpaint-read-colour "Ground colour")))
       (if (and (null fg) (null bg))
           (message "No colour given: nothing painted")
-          (rowpaint-paint-lines buffer state lines fg bg
-                                (lambda (count) (format nil "~:d line~:p painted" count)))))))
+          (rowpaint-paint-lines buffer state lines pieces fg bg (lambda (words) (format nil "~a painted" words)))))))
 
 (define-command rowpaint-paint-preset (:cursors :once)
-  "Paint the lines the selection touches, or the line point is on, with the
-pair of colours of the digit that ran it: C-c P 1 to C-c P 9, or a count
-before M-x. The pair is the file's own for that digit when it has one
-\(\\[rowpaint-manager]), else *ROWPAINT-PRESETS*'. A colour the pair leaves
-out stays as the line has it. Only the lines shown are painted, as
-\\[rowpaint-paint] paints them. A digit with no pair, or a setting that is not
-right, is said, and nothing painted."
+  "Paint each cursor's selection, or the line point is on, as
+\\[rowpaint-paint] paints it, with the pair of colours of the digit that ran
+it: C-c P 1 to C-c P 9, or a count before M-x. The pair is the file's own for
+that digit when it has one (\\[rowpaint-manager]), else *ROWPAINT-PRESETS*'.
+A colour the pair leaves out stays as the line or the text has it. A digit
+with no pair, or a setting that is not right, is said, and nothing painted."
   (let ((digit (rowpaint-command-digit)))
     (if (null digit)
         (message "Which pair? C-c P 1 to C-c P 9, or a count from 1 to 9 before M-x")
-        (rowpaint-with-ready-state (buffer state lines)
+        (rowpaint-with-ready-state (buffer state (lines pieces))
           (multiple-value-bind (pair from fault) (rowpaint-pair state digit)
             (cond (fault (message "~a" fault))
                   ((null pair)
                    (message "No pair for ~d: \\[rowpaint-manager] gives one, as *rowpaint-presets* does" digit))
                   (t (let ((whose (if (eq from :file) "this file's" "the setting's")))
-                       (rowpaint-paint-lines buffer state lines (car pair) (cdr pair)
-                                             (lambda (count)
-                                               (format nil "~:d line~:p painted with pair ~d (~a)"
-                                                       count digit whose)))))))))))
+                       (rowpaint-paint-lines buffer state lines pieces (car pair) (cdr pair)
+                                           (lambda (words)
+                                             (format nil "~a painted with pair ~d (~a)" words digit whose)))))))))))
 
 (define-command rowpaint-clear (:cursors :once)
-  "Take away the colours of the lines the selection touches, or of the line
-point is on: only of the lines shown, those search filters or folds hide left
-as they are."
-  (rowpaint-with-ready-state (buffer state (lines nil))
+  "Take away the colours of each cursor's selection, or of the line point is
+on: of whole lines and the text painted on them, or of selected text alone,
+the painted text cut where the selection ends. Only of what is shown: what
+search filters or folds hide is left as it is. The selections end once it is
+given, each cursor staying where it is."
+  (rowpaint-with-ready-state (buffer state (lines pieces nil))
     (rowpaint-change buffer state lines (constantly nil)
-                     :then (lambda (count pairs)
+                     :pieces pieces
+                     :then (lambda (count pairs text-count)
                              (declare (ignore pairs))
-                             (message "~:d line~:p cleared" count))
-                     :painted-only t)))
+                             (message "~a cleared" (rowpaint-changed-words count text-count))))))
 
 (define-command rowpaint-clear-all (:cursors :once)
-  "Take away the colours of every line of this file, after asking. While
-changes asked before are still being made, the question names no count: every
-line painted once they are made is cleared, and the echo area says how many."
+  "Take away the colours of every line of this file and of all its painted
+text, after asking. While changes asked before are still being made, the
+question names no count: everything painted once they are made is cleared,
+and the echo area says how much."
   (rowpaint-with-ready-state (buffer state)
-    (let ((count (hash-table-count (rowpaint-state-table state)))
-          (pending (or (rowpaint-state-busy state) (rowpaint-state-waiting state))))
-      (cond ((and (zerop count) (not pending)) (message "No line of ~a is painted" (rowpaint-file-name state)))
+    (let* ((colours (rowpaint-state-colours state))
+           (count (rowpaint-painted-count colours)) (text (rowpaint-runs-count colours t))
+           (pending (or (rowpaint-state-busy state) (rowpaint-state-waiting state))))
+      (cond ((and (not (rowpaint-painted-p colours)) (not pending))
+             (message "No line of ~a is painted" (rowpaint-file-name state)))
             ((y-or-n-p* (if pending
-                            "Clear the colours of every painted line?"
-                            (format nil "Clear the colours of ~:d line~:p?" count))
+                            "Clear the colours of every painted line and text?"
+                            (format nil "Clear the colours of ~a?" (rowpaint-changed-words count text t)))
                         :details (format nil "Of ~a~:[~;, once the changes asked before are made~]."
                                          (rowpaint-file-name state) pending))
              (rowpaint-change buffer state :all (constantly nil)
-                              :then (lambda (count pairs)
+                              :then (lambda (count pairs text-count)
                                       (declare (ignore pairs))
-                                      (message "~:d line~:p cleared" count))))))))
+                                      (message "~a cleared" (rowpaint-changed-words count text-count)))))))))
 
 ;;; The list of painted lines
 
 (define-major-mode rowpaint-list-mode special-mode
-  "The painted lines of a file (\\[rowpaint-list]): each line's number, its
-colours and its text. \\<rowpaint-list-mode>\\[list-visit] goes to the line."
+  "The painted lines and text of a file (\\[rowpaint-list]): each line's number
+or each piece's first and last line and column, its colours and its text.
+\\<rowpaint-list-mode>\\[list-visit] goes to it."
   :lighter "Painted" :interactive nil)
 
 (defmethod list-entry-noun ((mode rowpaint-list-mode))
-  "A painted line of a file."
+  "A painted line or piece of text of a file."
   "painted line")
 
-(defun rowpaint-list-render (list buffer state lines total)
-  "Fill LIST with LINES, the first painted lines of STATE, BUFFER's file, in
-order, of TOTAL painted in all. Complexity: O(LINES log n)."
-  (let ((table (rowpaint-state-table state))
-        (rope-size (buffer-size buffer)))
-    (render-table-list
-     list '(("Line" :width 10 :right t) ("Text" :width 7) ("Ground" :width 7) ("What it says"))
-     (loop for line in lines collect (list buffer line))
-     (lambda (entry mark section)
-       (declare (ignore mark section))
-       (let* ((line (second entry))
-              (colours (gethash line table))
-              (start (buffer-known-line-position buffer line))
-              (text (if (and start (< start rope-size))
-                        (shorten-string (one-line (buffer-line-text buffer start)) 100)
-                        "")))
-         (list (princ-to-string (user-count-number line :line)) (or (car colours) "-") (or (cdr colours) "-")
-               text)))
-     :before (list (cons (format nil "Painted lines of ~a: ~:d~:[~*~;, the first ~:d shown~], ~a~
-                                      ~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~%"
-                                 (rowpaint-file-name state) total (< (length lines) total) (length lines)
-                                 (rowpaint-source-words state) (rowpaint-state-readable state))
-                         :heading)))))
+(defun rowpaint-place-words (place)
+  "PLACE, a place in a file's text (ROWPAINT-POSITION), as LINE:COLUMN, each
+counted as you see them (USER-COUNT-NUMBER)."
+  (multiple-value-bind (line column) (rowpaint-line-column place)
+    (format nil "~d:~d" (user-count-number line :line) (user-count-number column :column))))
+
+(defun rowpaint-place-octet (buffer place)
+  "The octet of BUFFER where PLACE, a place in its file's text
+\(ROWPAINT-POSITION), is, or the end of its line when the line is shorter;
+NIL when the line is not there or its place is not known yet. Complexity:
+O(log n)."
+  (multiple-value-bind (line column) (rowpaint-line-column place)
+    (let ((start (buffer-known-line-position buffer line)))
+      (and start (< start (buffer-size buffer)) (buffer-column-position buffer start column)))))
+
+(defun rowpaint-list-render (list buffer state found)
+  "Fill LIST with FOUND, what ROWPAINT-FIRST-PAINTED found of STATE, BUFFER's
+file: the first painted lines in order, then the first pieces of painted
+text. Complexity: O(entries x (log n + log runs))."
+  (destructuring-bind (lines total pieces pieces-total) found
+    (let ((colours (rowpaint-state-colours state))
+          (rope-size (buffer-size buffer)))
+      (render-table-list
+       list '(("Line" :width 21 :right t) ("Text" :width 7) ("Ground" :width 7) ("What it says"))
+       (append (loop for line in lines collect (list buffer line))
+               (loop for piece in pieces collect (cons buffer piece)))
+       (lambda (entry mark section)
+         (declare (ignore mark section))
+         (if (rest (rest entry))
+             (destructuring-bind (first last pair) (rest entry)
+               (multiple-value-bind (line column) (rowpaint-line-column first)
+                 (let ((start (buffer-known-line-position buffer line)))
+                   (list (format nil "~a-~a" (rowpaint-place-words first) (rowpaint-place-words last))
+                         (or (car pair) "-") (or (cdr pair) "-")
+                         (if (and start (< start rope-size))
+                             (let ((text (buffer-line-text buffer start)))
+                               (shorten-string (one-line (subseq text (min column (length text)))) 100))
+                             "")))))
+             (let* ((line (second entry))
+                    (pair (rowpaint-colours-at colours line))
+                    (start (buffer-known-line-position buffer line))
+                    (text (if (and start (< start rope-size))
+                              (shorten-string (one-line (buffer-line-text buffer start)) 100)
+                              "")))
+               (list (princ-to-string (user-count-number line :line)) (or (car pair) "-") (or (cdr pair) "-")
+                     text))))
+       :before (list (cons (format nil "Painted lines of ~a: ~:d~:[~*~;, the first ~:d shown~]~
+                                        ~[~:;, ~:*~:d piece~:p of text~]~:[~*~;, the first ~:d shown~], ~a~
+                                        ~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~%"
+                                   (rowpaint-file-name state) total (< (length lines) total) (length lines)
+                                   pieces-total (< (length pieces) pieces-total) (length pieces)
+                                   (rowpaint-source-words state) (rowpaint-state-readable state))
+                           :heading))))))
 
 (defun rowpaint-source-words (state)
   "Where the colours of STATE's file come from, in words."
@@ -478,38 +615,39 @@ order, of TOTAL painted in all. Complexity: O(LINES log n)."
 
 (define-command rowpaint-list (:cursors :once)
   "List the painted lines of this file, with their colours and their text, the
-first *ROWPAINT-LIST-MOST* of them when there are more;
-\\<rowpaint-list-mode>\\[list-visit] on one goes to it. Those of a file of
-many painted lines are found in the background, and the list shown once they
-are."
+first *ROWPAINT-LIST-MOST* of them when there are more, then as many pieces of
+painted text, each from its first line and column to its last;
+\\<rowpaint-list-mode>\\[list-visit] on one goes to it. Shown once the
+changes asked before are made."
   (rowpaint-with-ready-state (buffer state)
-    (if (zerop (hash-table-count (rowpaint-state-table state)))
+    (if (not (rowpaint-painted-p (rowpaint-state-colours state)))
         (message "No line of ~a is painted" (rowpaint-file-name state))
-        (flet ((show (found)
-                 (let ((list (buffer-in-mode (format nil "*Painted lines of ~a*" (rowpaint-file-name state))
-                                             'rowpaint-list-mode)))
-                   (rowpaint-list-render list buffer state (car found) (cdr found))
-                   (pop-to-buffer list))))
-          (rowpaint-in-turn
-           state
-           (lambda ()
-             (let ((table (rowpaint-state-table state)))
-               (flet ((find-lines ()
-                        (multiple-value-bind (lines total) (rowpaint-first-painted table *rowpaint-list-most*)
-                          (cons lines total))))
-                 (if (<= (hash-table-count table) *rowpaint-now-most*)
-                     (show (find-lines))
-                     (rowpaint-step-later buffer state "finding the painted lines" #'find-lines #'show))))))))))
+        (rowpaint-in-turn
+         state
+         (lambda ()
+           (let ((list (buffer-in-mode (format nil "*Painted lines of ~a*" (rowpaint-file-name state))
+                                       'rowpaint-list-mode)))
+             (rowpaint-list-render list buffer state
+                                   (multiple-value-list
+                                    (rowpaint-first-painted (rowpaint-state-colours state) *rowpaint-list-most*)))
+             (pop-to-buffer list)))))))
 
 (defmethod visit-entry ((mode rowpaint-list-mode) list entry other)
-  "Go to the painted line on the list's line, in its buffer."
+  "Go to the painted line or the start of the piece of painted text on the
+list's line, in its buffer."
   (declare (ignore list))
-  (destructuring-bind (buffer line) entry
+  (destructuring-bind (buffer line &optional last pair) entry
+    (declare (ignore last pair))
     (if (not (live-buffer-p buffer))
         (message "The buffer of that file has been killed")
-        (let ((start (buffer-known-line-position buffer line)))
+        (let ((start (if (rest (rest entry))
+                         (rowpaint-place-octet buffer line)
+                         (buffer-known-line-position buffer line))))
           (cond ((null start)
-                 (message "Line ~:d is not there, or its place is not known yet" (user-count-number line :line)))
+                 (message "~a is not there, or its place is not known yet"
+                          (if (rest (rest entry))
+                              (rowpaint-place-words line)
+                              (format nil "Line ~:d" (user-count-number line :line)))))
                 (t (if other (display-buffer buffer) (pop-to-buffer buffer))
                    (setf (buffer-point buffer) start)))))))
 
@@ -519,17 +657,19 @@ are."
   "Write the colours of this file's lines into a file of their own, asked for
 in the minibuffer (beside the file at first, as *COPY-OUT-DIRECTORY* says): a
 plain text file holding the file's SHA-256 sum, a line for each of its own
-pairs of colours (\\[rowpaint-manager]) and a line for each painted line,
-read back by \\[rowpaint-import]; put beside the file as NAME.rowpaint, it is
-read as the file's colours when none are kept. A name taken gets (2) and so
-on, nothing is written over but that file beside the file, after asking, and
-nothing is written in a directory set as evidence (*EVIDENCE-DIRECTORIES*) (COPY-OUT-LATER). It is written in the
-background. In the rowpaint manager, the colours of the file the current line
-is in are written, as \\<rowpaint-manager-mode>\\[rowpaint-manager-export] writes them."
+pairs of colours (\\[rowpaint-manager]) and a line for each pair its lines
+are painted in, naming the runs of lines painted in it, read back by
+\\[rowpaint-import]; put beside the file as NAME.rowpaint, it is read as the
+file's colours when none are kept. A name taken gets (2) and so on, nothing is
+written over but that file beside the file, after asking, and nothing is
+written in a directory set as evidence (*EVIDENCE-DIRECTORIES*)
+\(COPY-OUT-LATER). It is written in the background. In the rowpaint manager,
+the colours of the file the current line is in are written, as
+\\<rowpaint-manager-mode>\\[rowpaint-manager-export] writes them."
   (if (typep (buffer-major-mode (current-buffer)) 'rowpaint-manager-mode)
       (rowpaint-manager-export)
       (rowpaint-with-ready-state (buffer state)
-        (if (and (zerop (hash-table-count (rowpaint-state-table state)))
+        (if (and (not (rowpaint-painted-p (rowpaint-state-colours state)))
                  (zerop (hash-table-count (or (rowpaint-state-pairs state) (make-hash-table)))))
             (message "No line of ~a is painted: nothing written" (rowpaint-file-name state))
             (copy-out-directory-later
@@ -574,12 +714,12 @@ be written (WRITING-REFUSAL). What was done is said."
 the background, never in a directory set as evidence: a new file, or the file
 of colours beside the file written over after asking (ROWPAINT-COPY-OUT). A
 copy of them is made first, so that what is painted meanwhile is no part of
-it. Complexity: O(painted lines) on the calling thread for the copy."
-  (let ((table (rowpaint-table-copy (rowpaint-state-table state)))
+it. Complexity: O(the file's own pairs) on the calling thread for the copy."
+  (let ((colours (rowpaint-runs-snapshot (rowpaint-state-colours state)))
         (pairs (rowpaint-table-copy (or (rowpaint-state-pairs state) (make-hash-table))))
         (sum (rowpaint-state-sum state)) (name (rowpaint-file-name state)))
     (rowpaint-copy-out buffer path (rowpaint-state-path state)
-                       (lambda () (rowpaint-file-text table sum name pairs)))))
+                       (lambda () (rowpaint-file-text colours sum name pairs)))))
 
 (defun rowpaint-import-file (path state shown shown-pairs)
   "Read the file of colours at PATH (ROWPAINT-READ-FILE) and paint what it
@@ -594,12 +734,12 @@ words saying what was done; the colours and the pairs after, or NIL when
 nothing changed; how many pairs were made readable; and the journal's lines
 for what changed, a list or a function giving them (ROWPAINT-JOURNAL-JOIN).
 Reads a file, so it is called in the background, while nothing changes
-SHOWN. Complexity: O(SHOWN + the file)."
-  (multiple-value-bind (sum table bad pairs) (rowpaint-read-file path)
-    (cond ((null sum) (values table nil nil 0 nil))
+SHOWN. Complexity: O(the file + runs)."
+  (multiple-value-bind (sum colours bad pairs) (rowpaint-read-file path)
+    (cond ((null sum) (values colours nil nil 0 nil))
           ((eq sum :pairs)
-           (let ((readable (rowpaint-make-readable table pairs))
-                 (now (rowpaint-table-copy shown t))
+           (let ((readable (rowpaint-make-readable colours pairs))
+                 (now (rowpaint-runs-snapshot shown))
                  (now-pairs (rowpaint-table-copy shown-pairs t)))
              (multiple-value-bind (lines count)
                  (rowpaint-give-pairs now now-pairs (loop for digit from 1 to 9
@@ -615,56 +755,60 @@ SHOWN. Complexity: O(SHOWN + the file)."
            (values (format nil "~a holds the colours of another file (sum ~a...): nothing read"
                            (native-file-name path) (subseq sum 0 8))
                    nil nil 0 nil))
-          (t (multiple-value-bind (readable rounded) (rowpaint-make-readable table pairs)
+          (t (multiple-value-bind (readable rounded) (rowpaint-make-readable colours pairs)
                (let* ((own (loop for digit from 1 to 9
                                  for pair = (gethash digit pairs)
                                  when (and pair (not (equal pair (gethash digit shown-pairs))))
                                    collect (rowpaint-pair-line digit (car pair) (cdr pair))))
-                      (changes (let ((changes (make-array 16 :adjustable t :fill-pointer 0)))
-                                 (maphash (lambda (line colours)
-                                            (unless (equal colours (gethash line shown))
-                                              (vector-push-extend (cons line colours) changes
-                                                                  (max 16 (length changes)))))
-                                          table)
-                                 changes))
-                      (count (+ (length own) (length changes)))
-                      (lines (rowpaint-journal-join own (and (plusp (length changes))
-                                                             (rowpaint-changes-journal changes))))
-                      (tail (format nil "~:[~;, its colours rounded to 4,096~]~
-                                         ~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~
-                                         ~[~:;, ~:*~:d line~:p passed over~]" rounded readable bad)))
-                 (if (null lines)
-                     (values (format nil "~a paints nothing new~a" (native-file-name path) tail) nil nil 0 nil)
-                     (let ((now (rowpaint-table-copy shown t))
-                           (now-pairs (rowpaint-table-copy shown-pairs t)))
-                       (maphash (lambda (line colours) (setf (gethash line now) colours)) table)
-                       (maphash (lambda (digit pair) (setf (gethash digit now-pairs) pair)) pairs)
-                       (values (format nil "~:d change~:p read from ~a~a" count (native-file-name path) tail)
-                               now now-pairs readable lines)))))))))
+                      (now (rowpaint-runs-snapshot shown))
+                      (runs (make-array 16 :adjustable t :fill-pointer 0))
+                      (given (make-array 16 :adjustable t :fill-pointer 0))
+                      (pieces (make-array 0 :adjustable t :fill-pointer 0))
+                      (piece-pairs (make-array 0 :adjustable t :fill-pointer 0)))
+                 (flet ((gather (runs given)
+                          ;; a function putting each run it is given and its pair at the end of RUNS and GIVEN
+                          (lambda (first last pair)
+                            (vector-push-extend (cons first last) runs (max 16 (length runs)))
+                            (vector-push-extend pair given (max 16 (length given))))))
+                   (map-rowpaint-runs (gather runs given) colours)
+                   (map-rowpaint-runs (gather pieces piece-pairs) colours :text t))
+                 (multiple-value-bind (changes changed deltas painted-in text-changes text-changed)
+                     (rowpaint-set-runs now (coerce runs 'simple-vector) (coerce given 'simple-vector)
+                                        (coerce pieces 'simple-vector) (coerce piece-pairs 'simple-vector))
+                   (declare (ignore deltas painted-in))
+                   (let ((count (+ (length own) changed text-changed))
+                         (lines (rowpaint-journal-join own (and (or changes text-changes)
+                                                                (rowpaint-run-changes-journal changes text-changes))))
+                         (tail (format nil "~:[~;, its colours rounded to 4,096~]~
+                                            ~[~:;, ~:*~:d pair~:p under 3:1 made readable~]~
+                                            ~[~:;, ~:*~:d line~:p passed over~]" rounded readable bad)))
+                     (if (null lines)
+                         (values (format nil "~a paints nothing new~a" (native-file-name path) tail) nil nil 0 nil)
+                         (let ((now-pairs (rowpaint-table-copy shown-pairs t)))
+                           (maphash (lambda (digit pair) (setf (gethash digit now-pairs) pair)) pairs)
+                           (values (format nil "~:d change~:p read from ~a~a" count (native-file-name path) tail)
+                                   now now-pairs readable lines)))))))))))
 
 (defun rowpaint-import-later (buffer state path)
   "Read the file of colours at PATH into the colours of STATE's file, BUFFER's,
 in the background (ROWPAINT-IMPORT-FILE), in turn after the changes asked
-before (ROWPAINT-IN-TURN): shown, counted, and kept in its journal after
-those changes (ROWPAINT-KEEP); what was done said, and the manager drawn
-again. Complexity: O(1) on the calling thread, and O(lines changed) to hand
-them over once read."
+before (ROWPAINT-IN-TURN): shown and kept in its journal after those changes
+\(ROWPAINT-KEEP); what was done said, and the manager drawn again.
+Complexity: O(the file's own pairs) on the calling thread, and O(1) to hand
+the colours over once read."
   (rowpaint-in-turn
    state
    (lambda ()
      ;; nothing changes the colours shown while the job runs: changes asked meanwhile wait their turn
-     (let ((shown (rowpaint-state-table state))
+     (let ((shown (rowpaint-runs-snapshot (rowpaint-state-colours state)))
            (shown-pairs (rowpaint-table-copy (or (rowpaint-state-pairs state) (make-hash-table)))))
        (rowpaint-step-later
         buffer state "reading colours"
-        (lambda ()
-          (multiple-value-bind (words table pairs readable lines) (rowpaint-import-file path state shown shown-pairs)
-            (list words table pairs readable lines (and table (rowpaint-colour-counts table)))))
+        (lambda () (multiple-value-list (rowpaint-import-file path state shown shown-pairs)))
         (lambda (read)
-          (destructuring-bind (words table pairs readable lines counts) read
-            (when table
-              (setf (rowpaint-state-table state) table (rowpaint-state-pairs state) pairs
-                    (rowpaint-state-counts state) counts
+          (destructuring-bind (words colours pairs readable lines) read
+            (when colours
+              (setf (rowpaint-state-colours state) colours (rowpaint-state-pairs state) pairs
                     (rowpaint-state-readable state) (+ (rowpaint-state-readable state) readable))
               (rowpaint-keep buffer state lines)
               (rowpaint-colours-changed))
@@ -674,8 +818,9 @@ them over once read."
 (define-command rowpaint-import (:cursors :once)
   "Read a file of colours, written by \\[rowpaint-export] or put beside the
 file as NAME.rowpaint (offered first when there is one), and paint this
-file's lines as it says, when it holds the colours of this very file: those
-it does not name stay as they are. A file of pairs alone, written from the
+file's lines and text as it says, when it holds the colours of this very
+file: what it does not name stays as it is, but for the text painted on lines
+it paints. A file of pairs alone, written from the
 manager's marked pairs, gives this file those pairs as its own, the lines
 painted in a pair before painted in its new colours. Its text is read as data alone; a line
 that makes no sense is passed over and counted, and a pair of colours under

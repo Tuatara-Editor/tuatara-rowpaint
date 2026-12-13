@@ -16,10 +16,11 @@
   "The rowpaint manager (\\[rowpaint-manager]): first the nine numbered pairs of
 colours of the file it was opened from, each with a sample painted in it, its
 text colour and ground, where it comes from (this file, the file beside it,
-the setting or none) and how many lines of the file it paints; then a section
-for each file whose colours the state directory keeps, with its name, where it
-was last opened, its size, when its colours last changed and how many lines
-are painted, and its nine pairs as well.
+the setting or none) and how many lines and pieces of text of the file it
+paints; then a section for each file whose colours the state directory keeps,
+with its name, where it was last opened, its size, when its colours last
+changed and how many lines and pieces of text are painted, and its nine pairs
+as well.
 \\<rowpaint-manager-mode>\\[list-mark-entry] marks a pair (>) of any file,
 \\[list-mark-for-deletion] marks one to set back to the setting's (D), and
 \\[list-execute] does that, after asking. On the pairs marked, or on the pair
@@ -49,64 +50,74 @@ them, counted in the background, or as a buffer of this session holds them
 \(ROWPAINT-LIVE-SET). SUM names the journal; NAME, PATH, SIZE and CHANGED are
 what its latest @ line tells (its file's name, where it was last opened, its
 size, when its colours last changed, a universal time); PAINTED how many of
-its lines are painted; PAIRS its own pairs (ROWPAINT-REPLAY) and COUNTS how
-many lines are painted in each pair of colours (ROWPAINT-COLOUR-COUNTS); GONE
-true when nothing was at PATH as the journal was read."
+its lines are painted; TEXT how many pieces of its text are painted; PAIRS
+its own pairs; COUNTS how many lines each pair paints and TEXT-COUNTS how many
+pieces of text (ROWPAINT-PAIR-COUNTS); GONE true when nothing was at PATH as
+the journal was read."
   (sum nil :documentation "The SHA-256 sum of the file ROWPAINT-FILE-SET is of.")
   (name "" :documentation "The file's name, as the journal's @ line tells it.")
   (path "" :documentation "Where the file was last opened, as the journal's @ line tells it.")
   (size 0 :documentation "The file's size in octets, as the journal's @ line tells it.")
   (changed nil :documentation "When the file's colours last changed, a universal time, or NIL.")
   (painted 0 :documentation "How many of the file's lines are painted.")
+  (text 0 :documentation "How many pieces of the file's text are painted.")
   (pairs nil :documentation "The file's own pairs of colours by digit (ROWPAINT-REPLAY).")
-  (counts nil :documentation "How many lines are painted in each pair of colours, a table from each (FG . BG).")
+  (counts (make-hash-table :test 'equal)
+   :documentation "A table from each pair (FG . BG) to how many of the file's lines it paints, never changed.")
+  (text-counts (make-hash-table :test 'equal)
+   :documentation "A table from each pair (FG . BG) to how many pieces of the file's text it paints, never changed.")
   (gone nil :documentation "True when nothing was where the file was last opened as its journal was read."))
 
 (defvar *rowpaint-journals-read* (make-hash-table :test 'equal :synchronized t)
-  "What each journal of colours held when ROWPAINT-FILE-SETS last read it, by
-the file's sum: (STAMP META PAINTED PAIRS COUNTS), STAMP the journal's
-\(PATH-STAMP) then, so that a journal not changed since is not read again.")
+  "What the journals of colours held when ROWPAINT-FILE-SETS last read them,
+by the file's sum: (STAMPS META PAINTED PAIRS COUNTS TEXT TEXT-COUNTS), STAMPS
+those of its journals (PATH-STAMP) then, so that journals not changed since
+are not read again, COUNTS how many lines each pair paints, TEXT how many
+pieces of text are painted and TEXT-COUNTS how many each pair paints
+\(ROWPAINT-PAIR-COUNTS): what the manager shows, not the colours of each
+line.")
 
 (defun rowpaint-journal-read (sum)
-  "What the journal of colours of the file whose sum is SUM holds, as
-\(STAMP META PAINTED PAIRS COUNTS): its stamp, the fields of its latest @
-line, how many lines it paints, its own pairs and the count of lines painted
-in each pair (ROWPAINT-REPLAY-JOURNAL, ROWPAINT-COLOUR-COUNTS); read again
-only when its stamp has changed since it was last read
-\(*ROWPAINT-JOURNALS-READ*), NIL when it is not there. Reads the journal, so
-it is called in the background. Complexity: O(1) for a journal read before
-and not changed since, else O(the journal)."
-  (let* ((path (rowpaint-journal-path sum))
-         (stamp (path-stamp path :failure nil :follow nil))
+  "What the journals of colours of the file whose sum is SUM hold
+\(ROWPAINT-REPLAY-KEPT), as (STAMPS META PAINTED PAIRS COUNTS TEXT
+TEXT-COUNTS): the stamps of its journal of runs and of the first kind, the
+fields of the latest @ line, how many lines it paints, its own pairs, how many
+lines each pair paints, how many pieces of text it paints and how many each
+pair paints; read again only when a stamp has changed since they were last
+read (*ROWPAINT-JOURNALS-READ*), NIL when neither is there. Reads journals, so
+it is called in the background. Complexity: O(1) for journals read before and
+not changed since, else O(the journal read)."
+  (let* ((stamps (list (path-stamp (rowpaint-journal-path sum) :failure nil :follow nil)
+                       (path-stamp (rowpaint-old-journal-path sum) :failure nil :follow nil)))
          (had (gethash sum *rowpaint-journals-read*)))
-    (cond ((null stamp) nil)
-          ((and had (equalp (first had) stamp)) had)
-          (t (multiple-value-bind (table bad pairs meta) (rowpaint-replay-journal path)
+    (cond ((notany #'identity stamps) nil)
+          ((and had (equalp (first had) stamps)) had)
+          (t (multiple-value-bind (colours bad pairs meta) (rowpaint-replay-kept sum)
                (declare (ignore bad))
-               (list stamp meta (hash-table-count table) pairs (rowpaint-colour-counts table)))))))
+               (list stamps meta (rowpaint-painted-count colours) pairs (rowpaint-pair-counts colours)
+                     (rowpaint-runs-count colours t) (rowpaint-pair-counts colours t)))))))
 
 (defun rowpaint-file-sets ()
-  "Every file whose colours the state directory keeps, a ROWPAINT-FILE-SET for
-each journal, by name, each looked for where it was last opened. Reads every
-journal changed since it was last read (ROWPAINT-JOURNAL-READ), so it is
-called in the background."
+  "Every file whose colours the state directory keeps, in a journal of runs or
+of the first kind (ROWPAINT-KEPT-JOURNALS), a ROWPAINT-FILE-SET for each, by
+name, each looked for where it was last opened. Reads every journal changed
+since it was last read (ROWPAINT-JOURNAL-READ), so it is called in the
+background."
   (let ((sets '()) (read (make-hash-table :test 'equal :synchronized t)))
-    (dolist (entry (directory-entries (rowpaint-directory)))
-      (let ((sum (first entry)))
-        (when (and (sha256-hex-p sum) (eq :regular (second entry)))
-          (let ((journal (rowpaint-journal-read sum)))
-            (when journal
-              (setf (gethash sum read) journal)
-              (destructuring-bind (stamp meta painted pairs counts) journal
-                (declare (ignore stamp))
-                (push (make-rowpaint-file-set
-                       :sum sum :name (or (first meta) "") :path (or (second meta) "")
-                       :size (or (and meta (whole-number (third meta) :digits-only t)) 0)
-                       :changed (and meta (whole-number (fifth meta) :digits-only t))
-                       :painted painted :pairs pairs :counts counts
-                       :gone (and meta (plusp (length (second meta)))
-                                  (null (ignore-errors (path-kind (second meta) :follow t)))))
-                      sets)))))))
+    (loop for (sum) in (rowpaint-kept-journals)
+          do (let ((journal (rowpaint-journal-read sum)))
+               (when journal
+                 (setf (gethash sum read) journal)
+                 (destructuring-bind (stamps meta painted pairs counts text text-counts) journal
+                   (declare (ignore stamps))
+                   (push (make-rowpaint-file-set
+                          :sum sum :name (or (first meta) "") :path (or (second meta) "")
+                          :size (or (and meta (whole-number (third meta) :digits-only t)) 0)
+                          :changed (and meta (whole-number (fifth meta) :digits-only t))
+                          :painted painted :text text :pairs pairs :counts counts :text-counts text-counts
+                          :gone (and meta (plusp (length (second meta)))
+                                     (null (ignore-errors (path-kind (second meta) :follow t)))))
+                         sets)))))
     ;; journals forgotten since are no longer held
     (setf *rowpaint-journals-read* read)
     (sort sets #'string< :key #'rowpaint-file-set-name)))
@@ -115,20 +126,22 @@ called in the background."
   "The colours of STATE's file as this session holds them, a ROWPAINT-FILE-SET,
 KEPT being the set its journal was last read as, or NIL: when they last
 changed is KEPT's until this session changes them. Nothing is counted: the
-counts are STATE's own. Complexity: O(1)."
+counts are those STATE's colours hold. Complexity: O(1)."
   (make-rowpaint-file-set :sum (rowpaint-state-sum state) :name (rowpaint-file-name state)
                           :path (rowpaint-state-path state) :size (rowpaint-state-size state)
                           :changed (or (rowpaint-state-changed state) (and kept (rowpaint-file-set-changed kept)))
-                          :painted (hash-table-count (rowpaint-state-table state))
+                          :painted (rowpaint-painted-count (rowpaint-state-colours state))
+                          :text (rowpaint-runs-count (rowpaint-state-colours state) t)
                           :pairs (or (rowpaint-state-pairs state) (make-hash-table))
-                          :counts (or (rowpaint-state-counts state) (make-hash-table :test 'equal))))
+                          :counts (rowpaint-pair-counts (rowpaint-state-colours state))
+                          :text-counts (rowpaint-pair-counts (rowpaint-state-colours state) t)))
 
 (defun rowpaint-shown-sets (kept)
   "The files the manager lists, by name, those gone from where they were last
 opened after the others: each of KEPT, the sets the journals were last read
 as, but as a buffer of this session holds its colours when one has them read
 \(ROWPAINT-LIVE-SET), and the files whose colours this session began to keep
-since; none with no painted lines and no pairs of its own.
+since; none with no painted lines or text and no pairs of its own.
 Complexity: O(buffers + KEPT log KEPT)."
   (let ((live (make-hash-table :test 'equal)) (shown '()))
     (dolist (buffer (buffer-list))
@@ -143,7 +156,7 @@ Complexity: O(buffers + KEPT log KEPT)."
                (declare (ignore sum))
                (when (eq (rowpaint-state-source state) :state) (push (rowpaint-live-set state nil) shown)))
              live)
-    (sort (remove-if (lambda (set) (and (zerop (rowpaint-file-set-painted set))
+    (sort (remove-if (lambda (set) (and (zerop (rowpaint-file-set-painted set)) (zerop (rowpaint-file-set-text set))
                                         (zerop (hash-table-count (rowpaint-file-set-pairs set)))))
                      shown)
           (lambda (a b)
@@ -189,13 +202,14 @@ always: ~/…/testdata/milgantic.csv."
 (defun rowpaint-set-detail (set)
   "The lines under the heading of SET's file in the manager: where it was last
 opened, shortened to fit *ROWPAINT-DETAIL-MOST* (ROWPAINT-SHORT-PATH); then
-its size, how many lines are painted and when its colours last changed."
+its size, how many lines are painted, how many pieces of text, and when its
+colours last changed."
   (let ((path (rowpaint-file-set-path set)))
-    (format nil "~a~%~a, ~:d painted line~:p, changed ~a"
+    (format nil "~a~%~a, ~:d painted line~:p~[~:;, ~:*~:d painted piece~:p of text~], changed ~a"
             (if (plusp (length path))
                 (rowpaint-short-path path *rowpaint-detail-most*)
                 "where it was is not known")
-            (octets-words (rowpaint-file-set-size set)) (rowpaint-file-set-painted set)
+            (octets-words (rowpaint-file-set-size set)) (rowpaint-file-set-painted set) (rowpaint-file-set-text set)
             (if (rowpaint-file-set-changed set)
                 (time-words (rowpaint-file-set-changed set))
                 "at a time not known"))))
@@ -219,7 +233,7 @@ Complexity: O(buffers + files listed)."
     (setf (buffer-local manager 'rowpaint-shown-by-sum) by-sum)
     (render-table-list
      manager '((" M" :width 2) ("Pair" :width 4) ("Sample" :width 8) ("Text" :width 7) ("Ground" :width 7)
-               ("From" :width 16) ("Lines" :width 8 :right t))
+               ("From" :width 16) ("Lines" :width 8 :right t) ("Pieces" :width 8 :right t))
      (cons (cons :here (loop for digit from 1 to 9 collect (list :here digit)))
            (loop for set in sets
                  collect (cons (rowpaint-file-set-sum set)
@@ -236,14 +250,18 @@ Complexity: O(buffers + files listed)."
                                       (fault "setting (not right)")
                                       (pair "setting")
                                       (t "none")))))
-           (let* ((counts (if (eq section :here)
-                              (and (rowpaint-state-p state) (rowpaint-state-counts state))
-                              (rowpaint-file-set-counts (rowpaint-manager-set manager where))))
-                  (count (and pair counts (gethash pair counts 0))))
+           (flet ((painted (text)
+                    ;; how many lines, or pieces of text, the pair paints
+                    (let ((counts (if (eq section :here)
+                                      (let ((colours (and (rowpaint-state-p state) (rowpaint-state-colours state))))
+                                        (and colours (rowpaint-pair-counts colours text)))
+                                      (let ((set (rowpaint-manager-set manager where)))
+                                        (if text (rowpaint-file-set-text-counts set) (rowpaint-file-set-counts set))))))
+                      (if (and pair counts) (princ-to-string (gethash pair counts 0)) ""))))
              (list (list-mark-sign mark) (cons (princ-to-string digit) (list-mark-face mark))
                    (if pair *rowpaint-sample* "")
                    (or (car pair) "-") (or (cdr pair) "-") source
-                   (if count (princ-to-string count) ""))))))
+                   (painted nil) (painted t))))))
      :sections t
      :section-title (lambda (section)
                       (if (eq section :here)
@@ -343,8 +361,8 @@ files listed)."
 
 (define-command rowpaint-manager (:cursors :once)
   "Show the rowpaint manager for this file: its nine numbered pairs of colours,
-each with a sample, its colours, where it comes from and how many lines it
-paints, to give the file pairs of its own; and every file whose colours the
+each with a sample, its colours, where it comes from and how many lines and
+pieces of text it paints, to give the file pairs of its own; and every file whose colours the
 state directory keeps, to open, copy out or forget. The files are read and
 counted in the background."
   (let* ((buffer (current-buffer))
@@ -449,10 +467,9 @@ said once done."
          (setf now (nreverse now))
          (if mappings
              (rowpaint-change-now buffer state :all (rowpaint-recolour (nreverse mappings))
-                                  (lambda (count pairs)
+                                  (lambda (count pairs text-count)
                                     (declare (ignore pairs))
-                                    (message "~a" (rowpaint-pairs-said name now count)))
-                                  t)
+                                    (message "~a" (rowpaint-pairs-said name now (+ count text-count)))))
              (message "~a" (rowpaint-pairs-said name now 0)))))
      buffer)))
 
@@ -483,8 +500,10 @@ pair of its own OWN-FOR gives (ROWPAINT-MANAGER-CHANGE), in the background,
 after the changes to it asked before (ROWPAINT-KEPT-IN-TURN): its journal
 read and the changes added to it holding its lock (STATE-JOURNAL-CHANGE), so
 that no change of another session is lost meanwhile; its lines painted in a
-pair before painted in it after (ROWPAINT-GIVE-PAIRS). Said, and MANAGER
-drawn again."
+pair before painted in it after (ROWPAINT-GIVE-PAIRS). Colours still in a
+journal of the first kind alone are written into the journal of runs first,
+and that journal deleted after when no line was added to it since it was read
+\(ROWPAINT-OLD-JOURNAL-SAME-P). Said, and MANAGER drawn again."
   (let ((sum (rowpaint-file-set-sum set)) (name (rowpaint-file-set-name set))
         (path (rowpaint-file-set-path set)) (size (rowpaint-file-set-size set)))
     (rowpaint-kept-in-turn
@@ -493,30 +512,35 @@ drawn again."
        (work-later
         manager "changing the pairs of a file"
         (lambda ()
-          (let ((now '()) (count 0))
+          (let ((now '()) (count 0) (carried nil))
             (if (state-journal-change
                  (rowpaint-journal-path sum)
                  (lambda (lines)
-                   (multiple-value-bind (table bad pairs) (rowpaint-replay lines)
-                     (declare (ignore bad))
+                   (multiple-value-bind (colours bad pairs meta read carry stamp) (rowpaint-replay-kept sum lines)
+                     (declare (ignore bad meta read))
                      (let ((changes (loop for digit in digits
                                           for own = (funcall own-for (rowpaint-pairs-pair pairs digit))
                                           unless (eq own :same) collect (cons digit own))))
-                       (multiple-value-bind (journal changed) (rowpaint-give-pairs table pairs changes)
+                       (multiple-value-bind (journal changed) (rowpaint-give-pairs colours pairs changes)
                          (setf count changed
+                               carried (and carry stamp)
                                now (mapcar (lambda (change)
                                              (cons (car change) (rowpaint-pairs-pair pairs (car change))))
                                            changes))
-                         (and journal
+                         (and (or carry journal)
                               (rowpaint-journal-join
-                               journal (and (plusp (length path)) (list (rowpaint-meta-line path size sum)))))))))
+                               carry journal
+                               (and (plusp (length path)) (list (rowpaint-meta-line path size sum)))))))))
                  :pieces t)
-                (rowpaint-pairs-said name now count)
-                "The colours were not changed: another session holds them")))
+                (list (rowpaint-pairs-said name now count) (rowpaint-old-journal-same-p sum carried))
+                (list "The colours were not changed: another session holds them" nil))))
         (lambda (said)
-          (rowpaint-kept-done sum)
-          (when (live-buffer-p manager) (rowpaint-manager-start manager))
-          (message "~a" said))
+          (destructuring-bind (words carried) said
+            (when carried
+              (forget-state-journal (rowpaint-old-journal-path sum) manager (lambda (gone) (declare (ignore gone)))))
+            (rowpaint-kept-done sum)
+            (when (live-buffer-p manager) (rowpaint-manager-start manager))
+            (message "~a" words)))
         :failed (lambda (why)
                   (rowpaint-kept-done sum)
                   (message "rowpaint: ~a" why)))))))
@@ -712,30 +736,36 @@ them. The file is asked for in the minibuffer."
                      (message "No file named: nothing written")
                      (rowpaint-copy-out manager path known
                                         (lambda ()
-                                          (multiple-value-bind (table bad pairs)
-                                              (rowpaint-replay-journal (rowpaint-journal-path sum))
+                                          (multiple-value-bind (colours bad pairs) (rowpaint-replay-kept sum)
                                             (declare (ignore bad))
-                                            (rowpaint-file-text table sum name pairs)))))))
+                                            (rowpaint-file-text colours sum name pairs)))))))
              :buffer manager))))))
 
 (define-command rowpaint-manager-forget (:cursors :once)
   "Forget the colours of the file the current line is in, after asking: its
-journal in the state directory is deleted, and nothing else."
+journals in the state directory are deleted, of either kind, and nothing
+else."
   (let ((set (rowpaint-manager-set-here)) (manager (current-buffer)))
     (when (and set (yes-or-no-p* (format nil "Forget the colours of ~a?" (rowpaint-file-set-name set))
-                                 :details (format nil "~:d painted line~:p and ~:d pair~:p of its own."
-                                                  (rowpaint-file-set-painted set)
+                                 :details (format nil "~:d painted line~:p~[~:;, ~:*~:d painted piece~:p of text~] ~
+                                                       and ~:d pair~:p of its own."
+                                                  (rowpaint-file-set-painted set) (rowpaint-file-set-text set)
                                                   (hash-table-count (rowpaint-file-set-pairs set)))))
-      (forget-state-journal
-       (rowpaint-journal-path (rowpaint-file-set-sum set)) manager
-       (lambda (gone)
-         (dolist (buffer (buffer-list))
-           (let ((state (rowpaint-state buffer)))
-             (when (and (rowpaint-state-p state) (equal (rowpaint-state-sum state) (rowpaint-file-set-sum set)))
-               (rowpaint-again buffer))))
-         (when (live-buffer-p manager)
-           (rowpaint-manager-start manager (lambda ()
-                                             (if gone
-                                                 (format nil "The colours of ~a are forgotten"
-                                                         (rowpaint-file-set-name set))
-                                                 "The colours are being changed by another session")))))))))
+      (flet ((forgotten (gone)
+               (dolist (buffer (buffer-list))
+                 (let ((state (rowpaint-state buffer)))
+                   (when (and (rowpaint-state-p state) (equal (rowpaint-state-sum state) (rowpaint-file-set-sum set)))
+                     (rowpaint-again buffer))))
+               (when (live-buffer-p manager)
+                 (rowpaint-manager-start manager (lambda ()
+                                                   (if gone
+                                                       (format nil "The colours of ~a are forgotten"
+                                                               (rowpaint-file-set-name set))
+                                                       "The colours are being changed by another session"))))))
+        ;; the first kind first: with the journal of runs gone, a reading would carry its colours over again
+        (forget-state-journal (rowpaint-old-journal-path (rowpaint-file-set-sum set)) manager
+                              (lambda (gone)
+                                (if gone
+                                    (forget-state-journal (rowpaint-journal-path (rowpaint-file-set-sum set)) manager
+                                                          #'forgotten)
+                                    (forgotten nil))))))))

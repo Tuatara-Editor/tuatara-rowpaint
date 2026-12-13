@@ -8,9 +8,10 @@ file whose colours are kept.
 
 ** Painting with a numbered pair
 
-~C-c P 1~ to ~C-c P 9~ paint the selected lines, or the line the cursor is on,
+~C-c P 1~ to ~C-c P 9~ paint what is selected, or the line the cursor is on,
 with a pair of colours numbered 1 to 9, without asking anything. As for
-~C-c P p~, only the lines shown are painted. As standard the pairs are:
+~C-c P p~, selected text paints that text and selected lines paint those
+lines, and only what is shown is painted. As standard the pairs are:
 
 | Key       | Text    | Ground  | Looks like      |
 |-----------+---------+---------+-----------------|
@@ -63,15 +64,17 @@ or put beside the file. A digit the file has no pair for uses the setting's.
 ~C-c P m~ opens the manager. At the top are the nine pairs of the file you came
 from, one row each: a sample painted in the pair, its text colour and ground,
 where the pair comes from (this file, the file beside it, the setting, or none)
-and how many lines of the file it paints. Under them is a section for each file
+and how many lines (the =Lines= column) and how many pieces of painted text (the
+=Pieces= column) of the file it paints. Under them is a section for each file
 whose colours the state directory keeps. Its heading is its name, with the count
-of its painted lines, and =not there now= when it is gone. Two lines under it
-say where it was last opened, alone on the first, shortened in the middle only
-when longer than 76 characters (its first name and as many of its last names as
-fit kept, =~/…/testdata/milgantic.csv=), then its size, its painted lines and
-when its colours last changed on the second. Keys on either line act on the file
-as on its heading. Each has all nine pairs under it, its own or else the
-setting's, with where they come from and how many lines they paint.
+of its painted lines and pieces of text, and =not there now= when it is gone.
+Two lines under it say where it was last opened, alone on the first, shortened
+in the middle only when longer than 76 characters (its first name and as many of
+its last names as fit kept, =~/…/testdata/milgantic.csv=), then its size, its
+painted lines, its pieces of painted text and when its colours last changed on
+the second. Keys on either line act on the file as on its heading. Each has all
+nine pairs under it, its own or else the setting's, with where they come from
+and how many lines and pieces of text they paint.
 
 A pair of any file can be marked. On a row:
 
@@ -89,15 +92,15 @@ A pair of any file can be marked. On a row:
 Each asks for a colour as ~C-c P p~ does, says when a pair is under 3:1, and
 writes to the state directory alone. The marked pairs may be of several files at
 once, and of files that are not open: those are changed in the state directory.
-Changing a pair recolours the lines already painted in its old colours, in the
-new ones: each colour the old pair gave becomes the new pair's, or goes when the
-new pair gives none, and a colour the old pair left out stays as the line has
-it. A line left with no colour is cleared. A line keeps only its colours, so a
-line you painted in the same colours by hand changes too. Pairs changed
-together, marked or read from a file of pairs, are each worked out from the
-pairs as they were before, so swapping two pairs keeps their lines apart. Taking
-a pair away, with ~C-c d~, ~x~ or ~D~, paints those lines in the setting's pair
-instead.
+Changing a pair recolours the lines and the text already painted in its old
+colours, in the new ones: each colour the old pair gave becomes the new pair's,
+or goes when the new pair gives none, and a colour the old pair left out stays
+as the line has it. A line or piece of text left with no colour is cleared. A
+line or piece of text keeps only its colours, so one you painted in the same
+colours by hand changes too. Pairs changed together, marked or read from a file
+of pairs, are each worked out from the pairs as they were before, so swapping
+two pairs keeps their lines apart. Taking a pair away, with ~C-c d~, ~x~ or ~D~,
+paints those lines and text in the setting's pair instead.
 
 ~C-c e~ (or ~C-c P e~) with pairs marked writes a file of those pairs alone,
 offered as =pairs.rowpaint= in the place =*copy-out-directory*= says. It is
@@ -118,8 +121,8 @@ with =not there now= beside its heading. Its colours stay kept. ~C-c P e~ on
 a line writes out the colours of the file that line is in, the file at hand's
 own pairs included.
 
-A file with no painted lines and no pairs of its own is not listed, even
-when the state directory still holds its journal.
+A file with no painted lines, no painted text and no pairs of its own is not
+listed, even when the state directory still holds its journal.
 
 The manager stays current while it is open: painting, clearing, reading
 colours in and its own keys draw it again in place, point on the same row.

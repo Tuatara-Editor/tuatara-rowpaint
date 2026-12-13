@@ -9,10 +9,17 @@ carry them to another machine.
 ** The state directory
 
 The colours of a file are kept for you alone in Tuatara's state directory,
-under =rowpaint/=, in a file named by the SHA-256 sum of the file you painted.
-Each change is a line added to that file, so two sessions painting at once
-lose nothing of each other's. A file that grows long is written again shorter
-now and then.
+under =rowpaint/=, in a file named by the SHA-256 sum of the file you painted
+and =.2=. Each change is a line added to that file, so two sessions painting
+at once lose nothing of each other's. A file that grows long is written again
+shorter now and then, with one line for each pair of colours, however many
+lines and pieces of text it paints: half a million lines painted alike are one
+short line.
+
+Colours kept by an earlier version are in a file named by the sum alone. The
+first time such a file is needed its colours are read, written into the new
+kind of file in the background, and the old file is deleted. Nothing is lost,
+and the old file is not read again.
 
 Painting writes there and nowhere else.
 
@@ -25,7 +32,8 @@ paint, its colours are copied into the state directory with your change, and
 from then on the state directory is where they come from.
 
 A file of colours comes from outside, so it is read as data only. Nothing in
-it is run. It may hold at most 4 MiB and 200,000 lines, it must be a plain
+it is run. It may hold at most 4 MiB and 200,000 lines (each line may name as
+many runs of lines and pieces of text as it can hold), it must be a plain
 file (a link to another file is never followed), and a file saved with
 carriage returns reads as well. A line that makes no sense is passed over and
 counted. A file of colours made for another version of the file is passed
@@ -69,10 +77,10 @@ at once, without asking.
 
 ~C-c P i~ reads such a file back. When there is a file of colours beside the
 file it is offered first. Only a file of colours for this very file is taken:
-the sum in it must match. The lines it paints are painted, and the others keep
-their colours. Pairs under 3:1 in it are made readable, as for a file beside
-the file. It is read in the background, after any painting you asked for
-before it, and painting you ask for meanwhile follows it.
+the sum in it must match. The lines and text it paints are painted, and the
+others keep their colours. Pairs under 3:1 in it are made readable, as for a
+file beside the file. It is read in the background, after any painting you asked
+for before it, and painting you ask for meanwhile follows it.
 
 A file of pairs alone, written from the manager's marked pairs (chapter 4), is
 read by ~C-c P i~ into any file: its pairs become that file's own, and the
@@ -83,16 +91,35 @@ lines painted in a pair before are painted in its new colours.
 A file of colours is plain text:
 
 #+begin_example
-# tuatara-rowpaint 1
+# tuatara-rowpaint 2
 # sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 # file system.log
 =	1	#ffffff	#000000
-+	12	#ffffff	#aa0000
-+	40	-	#00aa00
++	1-100,300	#ffffff	#aa0000
++	12:4-12:10,300:3-301:4	-	#00aa00
+-	50-60,12:6-12:8
 #+end_example
 
-After the first lines, each line is =+=, a line number counted from 1, the text
-colour and the ground, apart by tabs, with =-= for a colour left alone. A line
-=-= and a number takes the colours off that line. A line ~=~ and a digit from
-1 to 9, then a text colour and a ground, gives the file a numbered pair of its
-own (chapter 4); ~=~ and the digit alone takes it away.
+After the first lines, each line is =+=, what it paints, the text colour and
+the ground, apart by tabs, with =-= for a colour left alone. What it paints is
+a list of runs and spans joined by commas:
+
+- A run is a line, =300=, or lines, =1-100=, painted whole.
+- A span is text, from a line and column to a line and column, =12:4-12:10=:
+  its first character and its last, both painted. A span that crosses lines,
+  =300:3-301:4=, paints the text alone and never the ground past a line end.
+
+Lines and columns are counted from 1, the first line and the first character,
+whatever Tuatara is set to show. A column counts characters: a tab is one,
+and so is an octet that is not UTF-8. The runs and spans of one pair of colours
+are on one line. A line =-= and runs and spans takes the colours off them. A
+line ~=~ and a digit from 1 to 9, then a text colour and a ground, gives the
+file a numbered pair of its own (chapter 4); ~=~ and the digit alone takes it
+away.
+
+A file of colours with the heading =# tuatara-rowpaint 1=, one line for each
+painted line, is read as well. A line that
+names a line past 100,000,000,000, a line or column of a span past
+2,147,483,647, or runs out of order, makes no sense, and is passed over and
+counted. Text past line or column 2,147,483,647 of your own file cannot be
+painted.
