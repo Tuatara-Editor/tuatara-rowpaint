@@ -21,7 +21,9 @@ first time such a file is needed its colours are read, written into the new
 kind of file in the background, and the old file is deleted. Nothing is lost,
 and the old file is not read again.
 
-Painting writes there and nowhere else.
+Painting writes there and nowhere else. While a buffer has changes not saved
+nothing is written; when you save it, its colours are written under the sum of
+the file as saved, and the file kept under the old sum is left as it is.
 
 ** A file of colours beside the file
 
@@ -39,7 +41,7 @@ carriage returns reads as well. A line that makes no sense is passed over and
 counted. A file of colours made for another version of the file is passed
 over, and the echo area says so. A file of pairs alone (chapter 4) put
 beside the file is not its colours either: the echo area says what it is,
-and ~C-c P i~ gives its pairs to the file.
+and ~rowpaint-import~ (~C-c i~ in the manager) gives its pairs to the file.
 
 Nor can such a file hide a line. A pair of colours from it whose text and ground
 stand less than 3:1 apart, such as dark grey on dark grey, keeps its ground, and
@@ -59,32 +61,69 @@ shown exactly as written.
 
 ** Copying out and reading back
 
-~C-c P e~ writes the colours into a file of their own. It asks where in the
-minibuffer each time, and offers the file's own directory first, as
-=NAME.rowpaint= beside the file, where it is read as the file's colours when
-the state directory has none. Where =*copy-out-directory*= names another place
-(=:downloads= or a directory), that is offered instead. For a file in an
-evidence directory (=*evidence-directories*=) it offers your download
-directory, or what =*copy-out-evidence-directory*= says. A name already taken
-gets =(2)= and so on, and nothing is written over, with one exception: when
-the name is =NAME.rowpaint= beside the file and one is there, it asks
-=Replace NAME.rowpaint beside the file?=. ~y~ writes it over whole, the old or
-the new and never half; ~n~ writes nothing. To share updated colours, export
-again beside the file and answer ~y~. Nothing is written in a
-directory set as evidence, the place a link leads to included: that is refused
-and said. That holds for the file beside a file of evidence too: it is refused
-at once, without asking.
+=rowpaint-export= (~C-c e~ in the manager, or ~M-x~) writes the colours into a
+file of their own. It asks where in the minibuffer each time, and offers the
+file's own directory first, as =NAME.rowpaint= beside the file, where it is read
+as the file's colours when the state directory has none. Where
+=*copy-out-directory*= names another place (=:downloads= or a directory), that
+is offered instead. For a file in an evidence directory
+(=*evidence-directories*=) it offers your download directory, or what
+=*copy-out-evidence-directory*= says. A name already taken gets =(2)= and so on,
+and nothing is written over, with one exception: when the name is
+=NAME.rowpaint= beside the file and one is there, it asks =Replace NAME.rowpaint
+beside the file?=. ~y~ writes it over whole, the old or the new and never half;
+~n~ writes nothing. To share updated colours, export again beside the file and
+answer ~y~. Nothing is written in a directory set as evidence, the place a link
+leads to included: that is refused and said. That holds for the file beside a
+file of evidence too: it is refused at once, without asking.
 
-~C-c P i~ reads such a file back. When there is a file of colours beside the
-file it is offered first. Only a file of colours for this very file is taken:
-the sum in it must match. The lines and text it paints are painted, and the
-others keep their colours. Pairs under 3:1 in it are made readable, as for a
+=rowpaint-import= (~C-c i~ in the manager, on the file's line, opened first when
+it is not open) reads such a file back. When there is a file of colours beside
+the file it is offered first. Only a file of colours for this very file is
+taken: the sum in it must match. The lines and text it paints are painted, and
+the others keep their colours. Pairs under 3:1 in it are made readable, as for a
 file beside the file. It is read in the background, after any painting you asked
-for before it, and painting you ask for meanwhile follows it.
+for before it, and painting you ask for meanwhile follows it. A file that has
+changed since its colours were kept is refused.
 
 A file of pairs alone, written from the manager's marked pairs (chapter 4), is
-read by ~C-c P i~ into any file: its pairs become that file's own, and the
-lines painted in a pair before are painted in its new colours.
+read by =rowpaint-import= into any file: its pairs become that file's own, and
+the lines painted in a pair before are painted in its new colours.
+
+** Writing a spreadsheet
+
+A CSV or TSV file can be written as a workbook with its colours in it. In the
+file's buffer use ~M-x rowpaint-export-xlsx~ for an Excel workbook or
+~M-x rowpaint-export-ods~ for an OpenDocument spreadsheet. In the manager, on
+the file's line, ~C-c E~ opens the menu =Spreadsheet=: ~x~ for =.xlsx=, ~o~ for
+=.ods=. A file that is not open is opened first.
+
+Every field is written as text, as the editor reads it. A painted line's pair is
+on every cell of its row; a record over several lines takes the pair of the
+first of them that is painted. Of painted text, the ground is on its whole cell
+and the text colour on its own characters. Past 1,048,576 rows the rows go on in
+another sheet, with the header at the top of each. Fields past column 16,384 are
+left out, cells past 32,767 characters are cut, and a record on a line longer
+than 4 MiB is cut there, its later fields left out; the message says how many.
+In =.xlsx= a character past the Basic Multilingual Plane, such as an emoji,
+counts as two of the 32,767, as Excel counts it. An =.xlsx= file holds up to
+63,999 colour pairs of cells; a cell of a pair met past them is written without
+its colours, and the message says how many.
+
+A cell reads as its field does. Excel takes =_x0041_= in a cell's text as
+the character it names, so in =.xlsx= such text is written so that Excel
+shows it as it stands. A character XML cannot hold, such as a control
+character, is written in =.xlsx= as =_xHHHH_=, which Excel reads back as that
+character, and in =.ods= as the replacement character U+FFFD. A carriage
+return inside a quoted field is a line end in both, and one just before a
+line feed is no part of it. A carriage return alone outside quotes ends a
+record, as it does in the CSV mode, but not the editor's line: the record
+after it takes the colours of that same line.
+
+It asks where in the minibuffer, offering the file's own directory first, as
+=*copy-out-directory*= says, and writes in the background, a piece at a time.
+It never writes over a file, and never in a directory set as evidence. A file
+on another machine is written there.
 
 ** The file's format
 

@@ -29,6 +29,50 @@ that its sum, and so its colours, are no other test's."
   "The SHA-256 sum of *ROWPAINT-SAMPLE*."
   (tuatara:octets-sha256 (tuatara:string-octets *rowpaint-sample*)))
 
+(defun rowpaint-test-paint-line (line fg bg)
+  "The journal's line painting LINE (from 0) with the text colour FG and the ground BG, each #rrggbb or NIL."
+  (rowpaint::rowpaint-runs-line #\+ (vector line line) (rowpaint::rowpaint-colours-tail fg bg)))
+
+(defun rowpaint-test-clear-line (line)
+  "The journal's line taking away the colours of LINE (from 0)."
+  (rowpaint::rowpaint-runs-line #\- (vector line line) ""))
+
+(defun rowpaint-test-read-line (text)
+  "What TEXT, a line of a journal or a file of colours, says, read as data (ROWPAINT-READ-LINE-FIELDS) as a list:
+\(:PAINT RUNS FG BG), (:CLEAR RUNS), (:PAIR DIGIT FG BG) or (:UNPAIR DIGIT), RUNS a list of (FIRST . LAST), lines
+from 0, and for a line naming spans of text a list of them after, each (LINE COLUMN LAST-LINE LAST-COLUMN) from 0;
+NIL when it makes no sense."
+  (multiple-value-bind (kind number fg bg spans) (rowpaint::rowpaint-read-line-fields text)
+    (let ((runs (and (member kind '(:paint :clear))
+                     (loop for at from 0 below (length number) by 2
+                           collect (cons (aref number at) (aref number (1+ at))))))
+          (spans (loop for at from 0 below (length spans) by 2
+                       collect (multiple-value-call #'list (rowpaint::rowpaint-line-column (aref spans at))
+                                 (rowpaint::rowpaint-line-column (aref spans (1+ at)))))))
+      (case kind
+        (:paint (if spans (list kind runs fg bg spans) (list kind runs fg bg)))
+        (:clear (if spans (list kind runs spans) (list kind runs)))
+        (:pair (list kind number fg bg))
+        (:unpair (list kind number))))))
+
+(defun rowpaint-test-pieces (colours)
+  "The pieces of painted text of COLOURS, each ((LINE COLUMN) (LINE COLUMN) PAIR), lines and columns from 0."
+  (let ((pieces '()))
+    (rowpaint::map-rowpaint-runs (lambda (first last pair)
+                                   (push (list (multiple-value-list (rowpaint::rowpaint-line-column first))
+                                               (multiple-value-list (rowpaint::rowpaint-line-column last))
+                                               pair)
+                                         pieces))
+                                 colours :text t)
+    (nreverse pieces)))
+
+(defun rowpaint-test-least-seconds (function)
+  "The least time of five calls of FUNCTION, in seconds."
+  (loop repeat 5
+        minimize (let ((start (get-internal-real-time)))
+                   (funcall function)
+                   (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+
 (defun rowpaint-test-file (directory name &optional (text *rowpaint-sample*))
   "Write TEXT into a new file NAME in DIRECTORY; its native name."
   (let ((path (namestring (ensure-directories-exist (merge-pathnames name directory)))))
@@ -447,7 +491,7 @@ painted in; and how many different text colours."
     (is = 1000 (rowpaint::rowpaint-painted-count colours))
     (is = 1 (rowpaint-test-distinct colours))
     (is equal (format nil "+~c1-1000~c#ffffff~c-" #\Tab #\Tab #\Tab) (first lines))
-    (let ((read (rowpaint::rowpaint-replay (append lines (list (rowpaint::rowpaint-paint-line 5 "#FFFFFF" nil))))))
+    (let ((read (rowpaint::rowpaint-replay (append lines (list (rowpaint-test-paint-line 5 "#FFFFFF" nil))))))
       (is = 1000 (rowpaint::rowpaint-painted-count read))
       (is equal '("#ffffff") (rowpaint::rowpaint-colours-at read 5))
       (multiple-value-bind (pairs texts) (rowpaint-test-distinct read)
@@ -626,23 +670,32 @@ called with its buffer first; the file's ROWPAINT-STATE after, and what was said
           (true (member (format nil "=~c1~c#00ff00~c#000000" #\Tab #\Tab #\Tab) lines :test #'string=)))))))
 
 (define-test (rowpaint pair-lines-read-as-data)
-  (is equal '(:pair 3 "#ffffff" nil) (rowpaint::rowpaint-read-line (format nil "=~c3~c#FFFFFF~c-" #\Tab #\Tab #\Tab)))
-  (is equal '(:unpair 3) (rowpaint::rowpaint-read-line (format nil "=~c3" #\Tab)))
+  (is equal '(:pair 3 "#ffffff" nil) (rowpaint-test-read-line (format nil "=~c3~c#FFFFFF~c-" #\Tab #\Tab #\Tab)))
+  (is equal '(:unpair 3) (rowpaint-test-read-line (format nil "=~c3" #\Tab)))
   (dolist (bad (list (format nil "=~c0~c#ffffff~c-" #\Tab #\Tab #\Tab)
                      (format nil "=~c10~c#ffffff~c-" #\Tab #\Tab #\Tab)
                      (format nil "=~c3~c-~c-" #\Tab #\Tab #\Tab) (format nil "=~c3~cblue~c-" #\Tab #\Tab #\Tab)
                      (format nil "=~c3~c#ffffff" #\Tab #\Tab)))
-    (false (rowpaint::rowpaint-read-line bad) "~s" bad)))
+    (false (rowpaint-test-read-line bad) "~s" bad)))
+
+(defun rowpaint-test-give-pair (buffer state digit fg bg)
+  "Give the file of STATE, BUFFER's, a pair of its own for DIGIT, FG on BG, or with both NIL take it away, kept in
+its journal, as the manager gives one, its lines not recoloured."
+  (let ((journal (rowpaint::rowpaint-pair-changes (rowpaint::rowpaint-state-pairs state)
+                                                  (list (cons digit (and (or fg bg) (cons fg bg)))))))
+    (when journal
+      (rowpaint::rowpaint-keep buffer state journal)
+      (rowpaint::rowpaint-colours-changed))))
 
 (define-test (rowpaint pairs-copied-out-and-read-back)
   (with-rowpaint-test (dir)
     (let ((path (rowpaint-test-file dir "pairs.csv")) (out (namestring (merge-pathnames "out/pairs" dir))))
       (ensure-directories-exist out)
       (multiple-value-bind (buffer state) (rowpaint-test-visit path)
-        (rowpaint::rowpaint-give-pair buffer state 4 "#123456" "#fedcba")
+        (rowpaint-test-give-pair buffer state 4 "#123456" "#fedcba")
         (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
         (rowpaint-test-export out state)
-        (rowpaint::rowpaint-give-pair buffer state 4 nil nil)
+        (rowpaint-test-give-pair buffer state 4 nil nil)
         (rowpaint-test-paint buffer state '((2)))
         (let ((words (rowpaint-test-import buffer state out)))
           (true (search "changes read" words) "~a" words)
@@ -730,7 +783,7 @@ was said."
            (before (rowpaint-test-directory-state n)))
       (multiple-value-bind (manager state said)
           (rowpaint-test-manager path (list (lambda (manager) (rowpaint-test-manager-go manager :here 5))
-                                            "C-c b # 7 7 7 7 7 7 RET # 8 0 8 0 8 0 RET"))
+                                            "C-c s # 7 7 7 7 7 7 RET # 8 0 8 0 8 0 RET"))
         (is equal '("#777777" . "#808080") (gethash 5 (rowpaint::rowpaint-state-pairs state)))
         (true (search "under 3:1" said) "~a" said)
         (true (search "this file" (rowpaint-test-manager-line manager :here 5)))
@@ -748,7 +801,7 @@ was said."
     (let ((one (rowpaint-test-file dir "o/one.log"))
           (two (rowpaint-test-file dir "o/two.log" (concatenate 'string *rowpaint-sample* "two"))))
       (multiple-value-bind (buffer state) (rowpaint-test-visit two)
-        (rowpaint::rowpaint-give-pair buffer state 7 "#ffffff" "#0000cc")
+        (rowpaint-test-give-pair buffer state 7 "#ffffff" "#0000cc")
         (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
         (tuatara.buffer:kill-buffer buffer))
       (let* ((sum (tuatara:octets-sha256 (tuatara:string-octets (concatenate 'string *rowpaint-sample* "two"))))
@@ -809,6 +862,19 @@ ends), each line ended by ENDS; the file's path."
         (setf said (messages)))
       (true (search "2 pairs under 3:1 made readable" said) "~a" said)
       (true (search "log.txt.rowpaint beside the file" said) "~a" said))))
+
+(define-test (rowpaint pairs-made-readable-in-the-theme-given)
+  ;; made readable on a job's thread: the window's colours are those taken on the editor's thread, no face looked at
+  (let ((pairs (make-hash-table)) (looked 0))
+    (setf (gethash 1 pairs) (cons "#101010" "#101010"))
+    (sb-int:encapsulate 'tuatara:face-attribute 'counted
+                        (lambda (function &rest arguments) (incf looked) (apply function arguments)))
+    (unwind-protect
+         (is = 1 (rowpaint::rowpaint-make-readable (rowpaint::make-rowpaint-colours) pairs
+                                                   (cons "#000000" "#ffffff")))
+      (sb-int:unencapsulate 'tuatara:face-attribute 'counted))
+    (is equal '("#ffffff" . "#101010") (gethash 1 pairs))
+    (is = 0 looked)))
 
 (define-test (rowpaint many-colours-from-beside-rounded)
   ;; a file beside the file in thousands of colours is shown in the terminal's 4,096, so that it makes no more
@@ -1231,12 +1297,12 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
            (path (rowpaint-test-file dir "large/large.log" (format nil "~{line ~d~%~}" (loop for i below count
                                                                                             collect i))))
            (here nil) (made 0) (texts 0) (painted 0) (heading "") (left nil))
-      (dolist (name '(rowpaint::rowpaint-paint-line rowpaint::rowpaint-clear-line tuatara:buffer-line-text))
+      (dolist (name '(rowpaint::rowpaint-runs-line tuatara:buffer-string))
         (let ((name name))
           (sb-int:encapsulate name 'thread
                               (lambda (function &rest arguments)
                                 (when (eq sb-thread:*current-thread* here)
-                                  (if (eq name 'tuatara:buffer-line-text) (incf texts) (incf made)))
+                                  (if (eq name 'tuatara:buffer-string) (incf texts) (incf made)))
                                 (apply function arguments)))))
       (unwind-protect
            (let ((state (rowpaint-test-keys
@@ -1253,7 +1319,7 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
                                                                      buffer (1- (tuatara:buffer-size buffer)))))
                                    (rowpaint-test-select buffer 0 (1- count))))))
              (setf left (rowpaint::rowpaint-painted-count (rowpaint::rowpaint-state-colours state))))
-        (dolist (name '(rowpaint::rowpaint-paint-line rowpaint::rowpaint-clear-line tuatara:buffer-line-text))
+        (dolist (name '(rowpaint::rowpaint-runs-line tuatara:buffer-string))
           (sb-int:unencapsulate name 'thread)))
       (is = count painted)
       (true (search (format nil "the first ~:d shown" rowpaint::*rowpaint-list-most*) heading)
@@ -1339,12 +1405,13 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
                             nil))
       (unwind-protect
            (with-environment-variable ("XDG_DOWNLOAD_DIR" downloads)
-             (rowpaint-test-keys path "C-c P 1 C-c P e C-c P i")
+             (rowpaint-test-keys path (format nil "C-c P 1 M-x ~a RET M-x ~a RET"
+                                             (rimu-typed "rowpaint-export") (rimu-typed "rowpaint-import")))
              (is equal (list (concatenate 'string here "beside.log.rowpaint") here) (reverse offered))
              (setf offered '())
              (let ((evidence tuatara-user:*evidence-directories*) (out tuatara-user:*copy-out-directory*))
                (setf tuatara-user:*evidence-directories* (list here) tuatara-user:*copy-out-directory* :downloads)
-               (unwind-protect (rowpaint-test-keys path "C-c P e")
+               (unwind-protect (rowpaint-test-keys path (format nil "M-x ~a RET" (rimu-typed "rowpaint-export")))
                  (setf tuatara-user:*evidence-directories* evidence tuatara-user:*copy-out-directory* out)))
              (is equal (list (concatenate 'string downloads "beside.log.rowpaint")) offered))
         (sb-int:unencapsulate 'tuatara:read-native-path 'offered)))))
@@ -1371,7 +1438,7 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
       (true (rowpaint-test-at state 0) "~a" said))))
 
 (define-test (rowpaint export-in-the-manager)
-  ;; C-c P e in the manager writes out the colours of the file the current line is in
+  ;; C-c e in the manager writes out the colours of the file the current line is in
   (with-rowpaint-test (dir)
     (let* ((path (rowpaint-test-file dir "g/managed.log"))
            (offered '()))
@@ -1382,7 +1449,7 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
                             nil))
       (unwind-protect
            (multiple-value-bind (manager state said)
-               (rowpaint-test-manager path (list "C-c P e")
+               (rowpaint-test-manager path (list "C-c e")
                                       :before (lambda (buffer)
                                                 (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
                                                                      '((0 "#ffffff" "#000000")))))
@@ -1414,13 +1481,179 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
           (true (search "not there now" text :start2 (or gone-at 0)) "~a" text))
         (tuatara.buffer:kill-buffer manager)))))
 
-(defmacro with-rowpaint-presets ((value) &body body)
-  "Run BODY with *ROWPAINT-PRESETS* set to VALUE for every thread, the work in the background included, set back
-after."
-  (let ((old (gensym)))
-    `(let ((,old tuatara-user::*rowpaint-presets*))
-       (unwind-protect (progn (setf tuatara-user::*rowpaint-presets* ,value) ,@body)
-         (setf tuatara-user::*rowpaint-presets* ,old)))))
+(define-test (rowpaint manager-drawn-once-its-file-is-killed)
+  ;; the manager of a file whose buffer is killed draws again, the file at hand none
+  (with-rowpaint-test (dir)
+    (let ((manager (rowpaint-test-manager (rowpaint-test-file dir "killed/here.log") '())))
+      (tuatara.buffer:kill-buffer (tuatara:buffer-local manager 'rowpaint::rowpaint-file))
+      (rowpaint::rowpaint-manager-render manager)
+      (true (search "This file: none" (tuatara.buffer:buffer-string manager)) "~a"
+            (tuatara.buffer:buffer-string manager))
+      (tuatara.buffer:kill-buffer manager))))
+
+(define-test (rowpaint short-path-keeps-a-directory-that-fits-exactly)
+  (is string= "/…/bbbb/cccc/f.csv" (rowpaint::rowpaint-short-path "/aaaa/bbbb/cccc/f.csv" 18))
+  (is string= "/…/cccc/f.csv" (rowpaint::rowpaint-short-path "/aaaa/bbbb/cccc/f.csv" 17)))
+
+(define-test (rowpaint manager-targets-in-step-with-their-number)
+  ;; the pairs a manager's command acts on, each once: four times the pairs take about four times as long
+  (let ((manager (tuatara:buffer-in-mode "*rowpaint targets test*" 'rowpaint::rowpaint-manager-mode)))
+    (unwind-protect
+         (flet ((seconds (count)
+                  (let ((keys (loop for k below count
+                                    collect (list (format nil "~64,'0d" (floor k 2)) (1+ (mod k 9))))))
+                    (rowpaint-test-least-seconds (lambda () (rowpaint::rowpaint-manager-targets manager keys))))))
+           (let ((small (seconds 2000)) (large (seconds 8000)))
+             (format t "~&rowpaint targets of 2,000 pairs ~,3fs, of 8,000 ~,3fs~%" small large)
+             (true (< large (* 8 (max small 1/1000))) "~,3fs for 8,000 pairs, ~,3fs for 2,000" large small)))
+      (tuatara.buffer:kill-buffer manager))))
+
+(define-test (rowpaint pairs-file-counts-its-own-lines-passed-over)
+  ;; a file of pairs alone that also paints: the painting line is one line passed over, however many it names
+  (with-rowpaint-test (dir)
+    (let* ((pairs (let ((table (make-hash-table))) (setf (gethash 1 table) '("#ffffff" . "#000000")) table))
+           (path (rowpaint-test-file dir "pairs-bad/pairs.rowpaint"
+                                     (format nil "~a+~c1-1000~c#ff0000~c-~%" (rowpaint::rowpaint-pairs-text pairs)
+                                             #\Tab #\Tab #\Tab))))
+      (multiple-value-bind (kind colours bad) (rowpaint::rowpaint-read-file path)
+        (declare (ignore colours))
+        (is eq :pairs kind)
+        (is = 1 bad)))))
+
+(define-test (rowpaint colours-read-in-take-no-face-off-the-editor-thread)
+  ;; reading a file of colours in looks up the window's colours on the editor's thread alone
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "theme-in/log.txt")) (out (namestring (merge-pathnames "theme-in/out" dir)))
+          (here sb-thread:*current-thread*) (elsewhere 0))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (rowpaint-test-export out state)
+        (sb-int:encapsulate 'tuatara:face-attribute 'thread
+                            (lambda (function &rest arguments)
+                              (unless (eq sb-thread:*current-thread* here) (incf elsewhere))
+                              (apply function arguments)))
+        (unwind-protect (rowpaint-test-import buffer state out)
+          (sb-int:unencapsulate 'tuatara:face-attribute 'thread))
+        (is = 0 elsewhere)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint list-reads-the-start-of-a-long-line-alone)
+  ;; the list of painted lines shows the start of a line of four mebibytes without making it a string
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "long-line/long.log"
+                                    (format nil "~a~%short~%" (make-string (* 4 1024 1024) :initial-element #\x)))))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+        (let ((list (tuatara:buffer-in-mode "*rowpaint long line test*" 'rowpaint::rowpaint-list-mode))
+              (before (sb-ext:get-bytes-consed)))
+          (rowpaint::rowpaint-list-render list buffer state
+                                          (multiple-value-list (rowpaint::rowpaint-first-painted
+                                                                (rowpaint::rowpaint-state-colours state) 10)))
+          (let ((made (- (sb-ext:get-bytes-consed) before)))
+            (true (< made (* 1024 1024)) "~:d octets made" made))
+          (true (search "xxxxxxxx" (tuatara.buffer:buffer-string list)))
+          (tuatara.buffer:kill-buffer list))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint colour-asked-for-with-its-details-beside)
+  ;; the question is short; how a colour is written is said beside it
+  (let ((asked '()))
+    (sb-int:encapsulate 'tuatara:read-string 'asked
+                        (lambda (function prompt &rest keys)
+                          (declare (ignore function))
+                          (push (cons prompt (getf keys :details)) asked)
+                          ""))
+    (unwind-protect (is eq nil (rowpaint::rowpaint-read-colour "Text colour"))
+      (sb-int:unencapsulate 'tuatara:read-string 'asked))
+    (is string= "Text colour: " (car (first asked)))
+    (true (search "#RRGGBB" (or (cdr (first asked)) "")))))
+
+(define-test (rowpaint change-puts-its-ranges-in-order-once)
+  ;; a change of lines and pieces orders each once, for the change and for the pairs it shows
+  (let ((colours (rowpaint::make-rowpaint-colours)))
+    (multiple-value-bind (made calls)
+        (counting-calls (rowpaint::rowpaint-ranges-in-order)
+          (rowpaint::rowpaint-change-colours colours '((3 . 5) 1) (constantly '("#ffffff" . nil))
+                                             (list (cons (rowpaint::rowpaint-position 8 0)
+                                                         (rowpaint::rowpaint-position 8 4)))))
+      (is = 4 (second made))
+      (is = 2 calls))))
+
+(define-test (rowpaint manager-dims-a-file-not-there-now)
+  ;; a file no longer where it was: its heading and its rows of pairs set back in the theme's dim, the samples
+  ;; painted as ever and the words "not there now" as they are
+  (with-rowpaint-test (dir)
+    (let ((gone (rowpaint-test-file dir "dim/gone.log"))
+          (here (rowpaint-test-file dir "dim/here.log" (format nil "here~%")))
+          (drawn '()))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit gone)
+        (rowpaint-test-paint buffer state '((0 "#ffffff" "#000000")))
+        (tuatara.buffer:kill-buffer buffer))
+      (delete-file gone)
+      (sb-int:encapsulate 'tuatara:render-table-list 'seen
+                          (lambda (function list columns items cells &rest options)
+                            (push (list items cells options) drawn)
+                            (apply function list columns items cells options)))
+      (unwind-protect (tuatara.buffer:kill-buffer (rowpaint-test-manager here '()))
+        (sb-int:unencapsulate 'tuatara:render-table-list 'seen))
+      (destructuring-bind (items cells options) (first drawn)
+        (let* ((sum (rowpaint-test-sum))
+               (row (funcall cells (list sum 1) nil sum))
+               (here-row (funcall cells (list :here 1) nil :here)))
+          (true (find sum items :key #'car :test #'equal))
+          (is eq :list-dim (funcall (getf options :section-face) sum))
+          (is eq nil (funcall (getf options :section-face) :here))
+          (is string= "not there now" (funcall (getf options :section-note) sum))
+          (is equal "Sample" (third row) "the sample keeps its pair's colours")
+          (true (every (lambda (cell) (and (consp cell) (cdr cell))) (remove (third row) row)) "~s" row)
+          (is eq :list-dim (cdr (fourth row)))
+          (false (consp (fourth here-row)) "the file at hand's rows as they are"))))))
+
+(define-test (rowpaint colours-follow-edits-in-the-buffer)
+  ;; a line put in above painted lines moves them on, painted text typed inside widens, and the colours show while
+  ;; the buffer has changes not saved; painting then is held, the journal of the file as saved left as it was
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "follow/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (rowpaint::rowpaint-change buffer state '() (constantly '("#00ff00" . nil))
+                                   :pieces (list (cons (rowpaint::rowpaint-position 4 1)
+                                                       (rowpaint::rowpaint-position 4 3))))
+        (rowpaint-test-paint buffer state '())
+        (let* ((journal (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))
+               (kept (length (tuatara:state-journal-lines journal))))
+          (tuatara:buffer-insert buffer 0 (format nil "a new first line~%"))
+          (true (tuatara:buffer-modified-p buffer))
+          (is equal '("#ffffff" . "#000000") (rowpaint-test-at state 3) "line 3 is line 4 now")
+          (false (rowpaint-test-at state 2))
+          (true (rowpaint::rowpaint-showing-p buffer state))
+          ;; "line 5" is line 6 now: a character typed after its l widens the piece by one
+          (tuatara:buffer-insert buffer (+ (tuatara.buffer:buffer-goto-line buffer 5) 2) "x")
+          (is equal '(((5 1) (5 4))) (mapcar (lambda (piece) (list (first piece) (second piece)))
+                                             (rowpaint-test-pieces (rowpaint::rowpaint-state-colours state))))
+          (rowpaint-test-change buffer state '((0 "#123456" nil)))
+          (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+          (is equal '("#123456") (rowpaint-test-at state 0) "painted with changes not saved")
+          (true (rowpaint::rowpaint-state-unsaved state))
+          (rowpaint-test-settle)
+          (is = kept (length (tuatara:state-journal-lines journal)) "nothing written for the text not saved"))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint colours-shown-again-at-the-text-saved)
+  ;; undoing back to the text saved shows the colours kept for it
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "undo/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (tuatara.buffer:buffer-delete buffer 0 (tuatara.buffer:buffer-goto-line buffer 3))
+        (false (rowpaint-test-at state 2) "lines 1 to 3 taken away")
+        (tuatara.buffer:buffer-undo buffer)
+        (false (tuatara:buffer-modified-p buffer))
+        ;; as the next frame drawn does
+        (rowpaint::rowpaint-current-state buffer)
+        (is equal '("#ffffff" . "#000000") (rowpaint-test-at state 2))
+        (false (rowpaint::rowpaint-state-unsaved state))
+        (tuatara.buffer:kill-buffer buffer)))))
 
 (defun rowpaint-test-kept (text)
   "The colours and own pairs kept in the state directory for the file whose text is TEXT, as two values."
@@ -1430,6 +1663,322 @@ after."
         (rowpaint::rowpaint-journal-path (tuatara:octets-sha256 (tuatara:string-octets text)))))
     (declare (ignore bad))
     (values colours pairs)))
+
+(define-test (rowpaint colours-kept-on-save-after-an-edit-that-moved-none)
+  ;; a character typed where it moves no colour, then the file saved: the colours stay shown and are kept under the
+  ;; new sum, not lost to a file of other text looked at afresh
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "still/log.txt")) (state nil) (now nil))
+      (run-keys (list (lambda ()
+                        (let ((buffer (tuatara:current-buffer)))
+                          (setf state (rowpaint-test-ready buffer))
+                          (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+                          (tuatara:buffer-insert buffer (tuatara.buffer:buffer-goto-line buffer 10) "x")))
+                      "C-x C-s"
+                      (lambda ()
+                        (let ((buffer (tuatara:current-buffer)))
+                          ;; as frames drawn meanwhile do
+                          (dotimes (n 3)
+                            (rowpaint-test-settle (lambda () (rowpaint::rowpaint-state-sum state)))
+                            (rowpaint::rowpaint-current-state buffer))
+                          (setf now (rowpaint::rowpaint-state buffer))
+                          (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                                            (rowpaint::rowpaint-journal-path
+                                                             (rowpaint::rowpaint-state-sum now))))))))
+                :file path :width 120 :height 30)
+      (is eq :ready (rowpaint::rowpaint-state-status now))
+      (is equal '("#ffffff" . "#000000") (rowpaint-test-at now 2) "line 3 still painted")
+      (let ((text (alexandria:read-file-into-string path)))
+        (is equal '("#ffffff" . "#000000") (rowpaint::rowpaint-colours-at (rowpaint-test-kept text) 2)
+            "kept under the new sum")))))
+
+(define-test (rowpaint paint-made-before-undoing-to-the-text-saved-kept)
+  ;; typed, a line painted while the text is not saved, the typing undone: the paint stays, and is kept for the
+  ;; text saved
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "held/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (tuatara.buffer:buffer-insert buffer 0 "x")
+        (rowpaint-test-change buffer state '((5 "#123456" nil)))
+        (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+        (tuatara.buffer:buffer-undo buffer)
+        (false (tuatara:buffer-modified-p buffer))
+        (rowpaint::rowpaint-current-state buffer)
+        (is equal '("#123456") (rowpaint-test-at state 5) "the paint made after typing")
+        (is equal '("#ffffff" . "#000000") (rowpaint-test-at state 2))
+        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                          (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))))
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 5) "kept for the text saved")
+          (is equal '("#ffffff" . "#000000") (rowpaint::rowpaint-colours-at kept 2)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint lines-lost-to-edits-undone-after-paint-shown-as-saved)
+  ;; lines 3 and 8 painted and kept; line 8 deleted whole, line 5 painted, the deletion undone: line 5 keeps its
+  ;; paint, and line 8 is painted as saved again, shown and kept
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "lost/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000") (7 "#ff00ff" nil)))
+        (tuatara.buffer:buffer-delete buffer (tuatara.buffer:buffer-goto-line buffer 7)
+                                      (tuatara.buffer:buffer-goto-line buffer 8))
+        (rowpaint-test-change buffer state '((4 "#123456" nil)))
+        (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+        (tuatara.buffer:buffer-undo buffer)
+        (false (tuatara:buffer-modified-p buffer))
+        (rowpaint::rowpaint-current-state buffer)
+        (is equal '("#123456") (rowpaint-test-at state 4) "the paint made after the deletion")
+        (is equal '("#ff00ff") (rowpaint-test-at state 7) "line 8 as saved, shown")
+        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                          (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))))
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#ff00ff") (rowpaint::rowpaint-colours-at kept 7) "line 8 as saved, kept")
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 4) "line 5 kept"))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint paint-in-the-background-follows-edits-made-meanwhile)
+  ;; a change made in the background, the text edited meanwhile: the change follows the edits, as the colours
+  ;; shown did, and lands on the lines it was asked for where they are now
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "late/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (tuatara.buffer:buffer-insert buffer 0 (format nil "one~%two~%"))
+        (let ((rowpaint::*rowpaint-now-most* -1))
+          (rowpaint-test-change buffer state '((6 "#123456" nil))))
+        (true (rowpaint::rowpaint-state-busy state) "made in the background")
+        (tuatara.buffer:buffer-undo buffer)
+        (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+        (is equal '("#123456") (rowpaint-test-at state 4) "line 7 then is line 5 now")
+        (false (rowpaint-test-at state 6))
+        (is eq :off (rowpaint::rowpaint-state-meanwhile state))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint background-paint-edited-meanwhile-then-undone)
+  ;; the file saved and summed, a line painted in the background, two lines put in before it meanwhile, then
+  ;; undone: the paint is where it was asked, shown and kept
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "edited/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (let ((rowpaint::*rowpaint-now-most* -1))
+          (rowpaint-test-change buffer state '((10 "#123456" nil)))
+          (true (rowpaint::rowpaint-state-busy state) "made in the background")
+          (tuatara.buffer:buffer-insert buffer 0 (format nil "one~%two~%"))
+          (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+          (is equal '("#123456") (rowpaint-test-at state 12) "followed the lines put in")
+          (tuatara.buffer:buffer-undo buffer)
+          (false (tuatara:buffer-modified-p buffer))
+          (rowpaint::rowpaint-current-state buffer)
+          (rowpaint-test-settle (lambda () (and (not (rowpaint::rowpaint-state-busy state))
+                                                (null (rowpaint::rowpaint-state-painted state)))))
+          (is equal '("#123456") (rowpaint-test-at state 10) "line 11 painted after the undo")
+          (is equal '("#ffffff" . "#000000") (rowpaint-test-at state 2)))
+        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                          (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))))
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 10) "kept"))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint failed-work-in-the-background-not-begun-again-for-nothing)
+  ;; laying the colours over those kept fails in the background: frame after frame with nothing changed does not
+  ;; begin it again; and a paint that fails keeps no edits made after it for nobody
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "fails/log.txt")) (tries 0))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (tuatara.buffer:buffer-insert buffer 0 "x")
+        (rowpaint-test-change buffer state '((5 "#123456" nil)))
+        (tuatara.buffer:buffer-undo buffer)
+        (sb-int:encapsulate 'rowpaint::rowpaint-take-marked 'fail
+                            (lambda (function &rest arguments)
+                              (declare (ignore function arguments))
+                              (incf tries)
+                              (error "laying failed")))
+        (unwind-protect
+             (let ((rowpaint::*rowpaint-now-most* -1))
+               (with-messages-said (messages)
+                 (dotimes (n 3)
+                   (rowpaint::rowpaint-current-state buffer)
+                   (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state)))))
+                 (messages))
+               (is = 1 tries "begun once")
+               (sb-int:encapsulate 'rowpaint::rowpaint-change-colours 'fail
+                                   (lambda (function &rest arguments)
+                                     (declare (ignore function arguments))
+                                     (error "painting failed")))
+               (with-messages-said (messages)
+                 (rowpaint-test-change buffer state '((6 "#654321" nil)))
+                 (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+                 (messages))
+               (is eq :off (rowpaint::rowpaint-state-meanwhile state) "no edits kept after it failed"))
+          (sb-int:unencapsulate 'rowpaint::rowpaint-take-marked 'fail)
+          (sb-int:unencapsulate 'rowpaint::rowpaint-change-colours 'fail))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint laying-thrown-away-by-an-edit-begun-again)
+  ;; undoing to the text saved lays what changed over the colours kept in the background; a character typed
+  ;; meanwhile where no colour moves, and undone, leaves the colours as they were: laying is begun again
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "again/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (let ((rowpaint::*rowpaint-now-most* -1))
+          (tuatara.buffer:buffer-insert buffer 0 "x")
+          (rowpaint-test-change buffer state '((5 "#123456" nil)))
+          (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+          (tuatara.buffer:buffer-undo buffer)
+          (rowpaint::rowpaint-current-state buffer)
+          (true (rowpaint::rowpaint-state-busy state) "laying in the background")
+          (tuatara.buffer:buffer-insert buffer (tuatara:buffer-size buffer) "y")
+          (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+          (tuatara.buffer:buffer-undo buffer)
+          (false (tuatara:buffer-modified-p buffer))
+          (dotimes (n 3)
+            (rowpaint::rowpaint-current-state buffer)
+            (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state)))))
+          (false (rowpaint::rowpaint-state-painted state) "laid and taken")
+          (is equal '("#123456") (rowpaint-test-at state 5)))
+        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                          (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))))
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 5) "kept"))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint large-changes-noted-and-laid-over-off-the-editor-thread)
+  ;; with changes not saved, a change made in the background notes what it changed there too, and undoing back to
+  ;; the text saved lays it over the colours kept in the background: neither on the editor's thread
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "off/log.txt")) (here sb-thread:*current-thread*) (touched '())
+          (names '(rowpaint::rowpaint-change-runs rowpaint::rowpaint-take-marked)))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        (tuatara.buffer:buffer-insert buffer 0 "x")
+        (dolist (name names)
+          (let ((name name))
+            (sb-int:encapsulate name 'thread
+                                (lambda (function &rest arguments)
+                                  (when (eq sb-thread:*current-thread* here) (push name touched))
+                                  (apply function arguments)))))
+        (unwind-protect
+             (let ((rowpaint::*rowpaint-now-most* -1))
+               (rowpaint-test-change buffer state '((5 "#123456" nil)))
+               (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+               (tuatara.buffer:buffer-undo buffer)
+               (rowpaint::rowpaint-current-state buffer)
+               (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state)))))
+          (dolist (name names)
+            (sb-int:unencapsulate name 'thread)))
+        (false touched "~s on the editor's thread" touched)
+        (is equal '("#123456") (rowpaint-test-at state 5))
+        (is equal '("#ffffff" . "#000000") (rowpaint-test-at state 2))
+        (false (rowpaint::rowpaint-state-unsaved state))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint colours-from-beside-kept-once-on-undo-to-the-text-saved)
+  ;; colours from beside the file, a line painted while the text is not saved, the edit undone: the journal begins
+  ;; by taking every colour away and then holds them all, not the colours from beside the file again before it
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-beside dir "beside-undo/log.txt"
+                                      (list (format nil "+~c3~c#ffffff~c#aa0000" #\Tab #\Tab #\Tab)))))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (is eq :beside (rowpaint::rowpaint-state-source state))
+        (tuatara.buffer:buffer-insert buffer 0 "x")
+        (rowpaint-test-change buffer state '((5 "#123456" nil)))
+        (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
+        (tuatara.buffer:buffer-undo buffer)
+        (rowpaint::rowpaint-current-state buffer)
+        (let ((journal (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state))))
+          (rowpaint-test-settle (lambda () (tuatara:state-journal-settled journal)))
+          (let ((lines (remove-if (lambda (line) (or (zerop (length line)) (char= #\@ (char line 0))))
+                                  (tuatara:state-journal-lines journal))))
+            (is equal (rowpaint::rowpaint-clear-all-line) (first lines) "every colour taken away first")
+            (is = 1 (count (rowpaint::rowpaint-clear-all-line) lines :test #'string=))))
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#ffffff" . "#aa0000") (rowpaint::rowpaint-colours-at kept 2))
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 5)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint paint-made-while-a-save-is-summed-kept)
+  ;; a line painted after a save, before the file saved is summed: the paint stays shown and is kept with the sum
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "summing/log.txt")))
+      (multiple-value-bind (buffer state) (rowpaint-test-visit path)
+        (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+        ;; as a save does once it is written: the file summed again in the background
+        (setf (rowpaint::rowpaint-state-unsaved state) t)
+        (rowpaint::rowpaint-saved buffer)
+        (false (rowpaint::rowpaint-state-sum state))
+        (rowpaint-test-change buffer state '((5 "#123456" nil)))
+        (rowpaint::rowpaint-current-state buffer)
+        (is equal '("#123456") (rowpaint-test-at state 5) "the paint shown")
+        (rowpaint-test-settle (lambda () (rowpaint::rowpaint-state-sum state)))
+        (rowpaint::rowpaint-current-state buffer)
+        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                          (rowpaint::rowpaint-journal-path (rowpaint::rowpaint-state-sum state)))))
+        (is equal '("#123456") (rowpaint-test-at state 5) "the paint still shown")
+        (let ((kept (rowpaint-test-kept *rowpaint-sample*)))
+          (is equal '("#123456") (rowpaint::rowpaint-colours-at kept 5) "kept with the sum")
+          (is equal '("#ffffff" . "#000000") (rowpaint::rowpaint-colours-at kept 2)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rowpaint edits-kept-before-the-colours-are-read-counted-by-edit)
+  ;; while the colours are still being looked for, the edits are kept to follow once they are read, up to
+  ;; *ROWPAINT-EDITS-MOST* edits, a change at many places counted as that many
+  (with-rowpaint-test (dir)
+    (let ((path (rowpaint-test-file dir "count/log.txt")) (rowpaint::*rowpaint-edits-most* 3))
+      (flet ((edits (count)
+               (coerce (loop for line below count append (list line 0 line 0 0 1)) '(simple-array fixnum (*)))))
+        (let* ((buffer (tuatara.io:visit-file path)) (state (rowpaint::rowpaint-current-state buffer)))
+          (false (rowpaint::rowpaint-state-colours state))
+          (rowpaint::rowpaint-note-edits buffer (edits 1))
+          (rowpaint::rowpaint-note-edits buffer (edits 2))
+          (is = 2 (length (rowpaint::rowpaint-state-edits state)) "three edits kept")
+          (rowpaint::rowpaint-note-edits buffer (edits 1))
+          (is eq :lost (rowpaint::rowpaint-state-edits state) "a fourth edit is past them")
+          (rowpaint-test-settle)
+          (tuatara.buffer:kill-buffer buffer))
+        (let* ((buffer (tuatara.io:visit-file path)) (state (rowpaint::rowpaint-current-state buffer)))
+          (rowpaint::rowpaint-note-edits buffer (edits 4))
+          (is eq :lost (rowpaint::rowpaint-state-edits state) "one change of four edits is past them")
+          (rowpaint-test-settle)
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (rowpaint colours-kept-under-the-new-sum-on-save)
+  ;; a file edited and saved: its colours as they then stand are kept under its new sum in the background, and
+  ;; read back so by a fresh visit; the colours kept under its old sum stay for the old text
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "save/log.txt"))
+           (old (rowpaint::rowpaint-journal-path (rowpaint-test-sum)))
+           (state nil))
+      (run-keys (list (lambda ()
+                        (let ((buffer (tuatara:current-buffer)))
+                          (setf state (rowpaint-test-ready buffer))
+                          (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
+                          (tuatara:buffer-insert buffer 0 (format nil "a new first line~%"))))
+                      "C-x C-s"
+                      (lambda () (rowpaint-test-settle (lambda () (rowpaint::rowpaint-state-sum state)))
+                        (rowpaint-test-settle (lambda () (tuatara:state-journal-settled
+                                                          (rowpaint::rowpaint-journal-path
+                                                           (rowpaint::rowpaint-state-sum state)))))))
+                :file path :width 120 :height 30)
+      (flet ((kept (journal)
+               (let ((colours (rowpaint::rowpaint-replay (tuatara:state-journal-lines journal))))
+                 (loop for line in (rowpaint-test-lines colours)
+                       collect (let ((pair (rowpaint::rowpaint-colours-at colours line)))
+                                 (list line (car pair) (cdr pair)))))))
+        (let ((new (rowpaint::rowpaint-state-sum state)))
+          (false (equal new (rowpaint-test-sum)))
+          (is equal '((3 "#ffffff" "#000000")) (kept (rowpaint::rowpaint-journal-path new)) "kept under the new sum")
+          (is equal '((2 "#ffffff" "#000000")) (kept old) "the old sum's colours as they were"))))))
+
+(defmacro with-rowpaint-presets ((value) &body body)
+  "Run BODY with *ROWPAINT-PRESETS* set to VALUE for every thread, the work in the background included, set back
+after."
+  (let ((old (gensym)))
+    `(let ((,old tuatara-user::*rowpaint-presets*))
+       (unwind-protect (progn (setf tuatara-user::*rowpaint-presets* ,value) ,@body)
+         (setf tuatara-user::*rowpaint-presets* ,old)))))
 
 (define-test (rowpaint manager-changes-marked-pairs-of-several-files)
   ;; pair 1 of the file at hand and pair 4 of a file not open, marked, take one pair at once, their lines recoloured
@@ -1450,7 +1999,7 @@ after."
                                          (lambda (manager)
                                            (setf marked (rowpaint-test-manager-line manager :here 1)
                                                  setting (rowpaint-test-manager-line manager sum 4)))
-                                         "C-c b # 1 1 1 1 1 1 RET # 2 2 2 2 2 2 RET")
+                                         "C-c s # 1 1 1 1 1 1 RET # 2 2 2 2 2 2 RET")
                                    :before (lambda (buffer)
                                              (rowpaint-test-paint buffer (rowpaint::rowpaint-state buffer)
                                                                   '((0 "#ff0000" "#000000")))))
@@ -1475,7 +2024,7 @@ after."
                                    (list (lambda (manager) (rowpaint-test-manager-go manager :here 1)) "d" "x" "y")
                                    :before (lambda (buffer)
                                              (let ((state (rowpaint::rowpaint-state buffer)))
-                                               (rowpaint::rowpaint-give-pair buffer state 1 "#00ff00" "#000000")
+                                               (rowpaint-test-give-pair buffer state 1 "#00ff00" "#000000")
                                                (rowpaint-test-paint buffer state '((0 "#00ff00" "#000000"))))))
           (false (gethash 1 (rowpaint::rowpaint-state-pairs state)))
           (is equal '("#ff0000" . "#000000") (rowpaint-test-at state 0))
@@ -1498,7 +2047,7 @@ after."
                                                    (list (lambda (manager) (rowpaint-test-manager-go manager :here 3))
                                                          "m" "C-c e")
                                                    :before (lambda (buffer)
-                                                             (rowpaint::rowpaint-give-pair
+                                                             (rowpaint-test-give-pair
                                                               buffer (rowpaint::rowpaint-state buffer) 3
                                                               "#123456" "#fedcba")))))
                (tuatara.buffer:kill-buffer manager))
@@ -1563,10 +2112,11 @@ after."
                             beside))
       (unwind-protect
            (progn
-             (rowpaint-test-keys path "j C-c P 1 C-c P e n")
+             (rowpaint-test-keys path (format nil "j C-c P 1 M-x ~a RET n" (rimu-typed "rowpaint-export")))
              (is = 1 (rowpaint::rowpaint-painted-count (nth-value 1 (rowpaint::rowpaint-read-file beside)))
                  "left as it was")
-             (rowpaint-test-keys path (list "C-c P e y" (lambda () (rowpaint-test-settle))))
+             (rowpaint-test-keys path (list (format nil "M-x ~a RET y" (rimu-typed "rowpaint-export"))
+                                            (lambda () (rowpaint-test-settle))))
              (is = 2 (rowpaint::rowpaint-painted-count (nth-value 1 (rowpaint::rowpaint-read-file beside)))
                  "written over")
              (false (probe-file (concatenate 'string (namestring dir) "b/shared.log (2).rowpaint"))))
@@ -1803,11 +2353,11 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
     (flet ((journal (sum lines)
              (alexandria:write-string-into-file (format nil "~{~a~%~}" lines) (concatenate 'string journals sum))))
       (journal (make-string 64 :initial-element #\a)
-               (append (loop for line below 300 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000"))
+               (append (loop for line below 300 collect (rowpaint-test-paint-line line "#ffffff" "#000000"))
                        (list (rowpaint::rowpaint-meta-line first 100 (make-string 64 :initial-element #\a)))))
       (journal (make-string 64 :initial-element #\b)
                (cons (rowpaint::rowpaint-meta-line second 200 (make-string 64 :initial-element #\b))
-                     (loop for line below 300 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000")))))
+                     (loop for line below 300 collect (rowpaint-test-paint-line line "#ffffff" "#000000")))))
     (values journals first second)))
 
 (defmacro with-rowpaint-whole-reads ((count) &body body)
@@ -1844,7 +2394,7 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
         (rowpaint::rowpaint-file-sets))
       (is = 0 whole "journals not changed read again")
       (tuatara:state-journal-append (rowpaint::rowpaint-old-journal-path (make-string 64 :initial-element #\b))
-                                    (list (rowpaint::rowpaint-paint-line 300 "#ffffff" "#000000")))
+                                    (list (rowpaint-test-paint-line 300 "#ffffff" "#000000")))
       (let ((sets '()))
         (with-rowpaint-whole-reads (whole)
           (setf sets (rowpaint::rowpaint-file-sets)))
@@ -1869,7 +2419,7 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
       ;; each line in a pair of its own: as many lines as its colours need
       (tuatara:state-journal-append
        journal (loop for line below 400
-                     collect (rowpaint::rowpaint-paint-line line (format nil "#~6,'0x" line) "#000000")))
+                     collect (rowpaint-test-paint-line line (format nil "#~6,'0x" line) "#000000")))
       (sb-int:encapsulate 'tuatara:state-journal-lines 'counted
                           (lambda (function &rest arguments) (incf whole) (apply function arguments)))
       (unwind-protect
@@ -1885,8 +2435,8 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
     (let* ((path (rowpaint-test-file dir "r/long.log")) (sum (rowpaint-test-sum))
            (journal (rowpaint::rowpaint-journal-path sum)))
       (tuatara:state-journal-append
-       journal (append (loop for line below 400 collect (rowpaint::rowpaint-paint-line line "#ffffff" "#000000"))
-                       (loop for line from 1 below 400 collect (rowpaint::rowpaint-clear-line line))))
+       journal (append (loop for line below 400 collect (rowpaint-test-paint-line line "#ffffff" "#000000"))
+                       (loop for line from 1 below 400 collect (rowpaint-test-clear-line line))))
       (multiple-value-bind (colours source) (rowpaint::rowpaint-read-colours path sum)
         (is = 1 (rowpaint::rowpaint-painted-count colours))
         (is equal '("#ffffff" . "#000000") (rowpaint::rowpaint-colours-at colours 0))
@@ -2052,8 +2602,10 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
                             (push prompt asked)
                             nil))
       (unwind-protect
-           (rowpaint-test-keys path (list "C-c P 1" "C-c P e" (lambda () (rowpaint-test-settle (lambda () asked)))
-                                          :tick "C-c P i" (lambda () (rowpaint-test-settle (lambda () (cdr asked))))
+           (rowpaint-test-keys path (list "C-c P 1" (format nil "M-x ~a RET" (rimu-typed "rowpaint-export"))
+                                          (lambda () (rowpaint-test-settle (lambda () asked)))
+                                          :tick (format nil "M-x ~a RET" (rimu-typed "rowpaint-import"))
+                                          (lambda () (rowpaint-test-settle (lambda () (cdr asked))))
                                           :tick))
         (sb-int:unencapsulate 'tuatara:read-native-path 'asked)
         (sb-int:unencapsulate 'tuatara.defaults::copy-out-directory 'seen))
@@ -2061,23 +2613,56 @@ file it is of, one whose @ line comes first. The directory, and the paths the tw
       (is = 2 (length threads))
       (false (member here threads) "worked out on the editor's thread"))))
 
+(defun rowpaint-test-chunks (root)
+  "The chunks of ROOT, a store of a file's colours, in order, as a vector, and the line or place each counts from,
+as a second."
+  (let ((chunks (make-array 0 :adjustable t :fill-pointer 0)) (firsts (make-array 0 :adjustable t :fill-pointer 0)))
+    (rowpaint::rowpaint-tree-walk (lambda (chunk first)
+                                    (vector-push-extend chunk chunks)
+                                    (vector-push-extend first firsts)
+                                    nil)
+                                  (rowpaint::rowpaint-runs-root-tree root))
+    (values chunks firsts)))
+
+(defun rowpaint-test-tree-problem (tree)
+  "What is wrong with TREE, a tree of chunks, as a balanced tree: words, or NIL when nothing is."
+  (labels ((check (node)
+             ;; its height, after its sides are checked
+             (if (null node)
+                 0
+                 (let ((left (check (rowpaint::rowpaint-node-left node)))
+                       (right (check (rowpaint::rowpaint-node-right node))))
+                   (cond ((> (abs (- left right)) 1)
+                          (return-from rowpaint-test-tree-problem (format nil "sides ~d and ~d levels" left right)))
+                         ((/= (rowpaint::rowpaint-node-height node) (1+ (max left right)))
+                          (return-from rowpaint-test-tree-problem "a height wrong"))
+                         ((/= (rowpaint::rowpaint-node-size node)
+                              (+ 1 (rowpaint::rowpaint-tree-size (rowpaint::rowpaint-node-left node))
+                                 (rowpaint::rowpaint-tree-size (rowpaint::rowpaint-node-right node))))
+                          (return-from rowpaint-test-tree-problem "a size wrong"))
+                         (t (1+ (max left right))))))))
+    (check tree)
+    nil))
+
 (defun rowpaint-test-runs-problem (colours model &optional text)
   "What is wrong with COLOURS, a file's colours as runs, held against MODEL, a table from line to pair holding the
 same colours, or NIL to look at the runs alone; with TEXT true, what is wrong with its painted text, MODEL then NIL:
 words, or NIL when nothing is."
   (let ((root (rowpaint::rowpaint-root colours text)) (seen 0) (before nil)
         (counts (make-hash-table :test 'equal)) (pieces (make-hash-table :test 'equal)))
-    (loop with chunks = (rowpaint::rowpaint-runs-root-chunks root)
+    (let ((problem (rowpaint-test-tree-problem (rowpaint::rowpaint-runs-root-tree root))))
+      (when problem
+        (return-from rowpaint-test-runs-problem problem)))
+    (loop with chunks = (rowpaint-test-chunks root)
           for chunk across chunks
           for index from 0
-          for first across (rowpaint::rowpaint-runs-root-firsts root)
           do (cond ((zerop (length chunk)) (return-from rowpaint-test-runs-problem "an empty chunk"))
                    ((> (length chunk) (* 3 rowpaint::+rowpaint-chunk-runs+))
                     (return-from rowpaint-test-runs-problem "a chunk past its size"))
                    ((and (< (1+ index) (length chunks))
                          (< (length chunk) (* 3 (floor rowpaint::+rowpaint-chunk-runs+ 4))))
                     (return-from rowpaint-test-runs-problem (format nil "chunk ~d under a quarter full" index)))
-                   ((/= first (svref chunk 0)) (return-from rowpaint-test-runs-problem "a chunk's first line wrong"))))
+                   ((/= 0 (svref chunk 0)) (return-from rowpaint-test-runs-problem "a chunk's first line wrong"))))
     (rowpaint::map-rowpaint-runs
      (lambda (first last pair)
        (cond ((> first last) (return-from rowpaint-test-runs-problem (format nil "run ~d-~d backwards" first last)))
@@ -2171,8 +2756,9 @@ words, or NIL when nothing is."
                         (loop for (this next) on changes
                               while next
                               unless (> (first next) (second this)) return "changes out of order"))))
-            (setf most-chunks (max most-chunks (length (rowpaint::rowpaint-runs-root-chunks
-                                                        (rowpaint::rowpaint-root colours)))))
+            (setf most-chunks (max most-chunks (rowpaint::rowpaint-tree-size
+                                                        (rowpaint::rowpaint-runs-root-tree
+                                                         (rowpaint::rowpaint-root colours)))))
             (when problem
               (return))))
         (false problem "round ~d: ~a" round problem)))
@@ -2183,12 +2769,288 @@ words, or NIL when nothing is."
         (let ((pair (nth (mod line 2) pairs)))
           (rowpaint::rowpaint-change-runs colours (list line) (constantly pair))
           (setf (gethash line model) pair)))
-      (let ((first (aref (rowpaint::rowpaint-runs-root-firsts (rowpaint::rowpaint-root colours)) 1)))
+      (let ((first (aref (nth-value 1 (rowpaint-test-chunks (rowpaint::rowpaint-root colours))) 1)))
         (rowpaint::rowpaint-change-runs colours (list first) (constantly (gethash (1- first) model)))
         (setf (gethash first model) (gethash (1- first) model)))
       (false (rowpaint-test-runs-problem colours model)))))
 
 ;;; One change copies only the chunks it meets
+
+(defun rowpaint-test-follow (colours &rest edits)
+  "Make COLOURS follow EDITS, each a list (FIRST-LINE FIRST-COLUMN LAST-LINE LAST-COLUMN LINES COLUMNS) from 0, as
+FOLLOW-EDITS tells one; true when they changed."
+  (rowpaint::rowpaint-follow-edits colours (coerce (loop for edit in edits append edit) '(simple-array fixnum (*)))))
+
+(define-test (rowpaint painted-lines-follow-lines-added-and-taken-away)
+  ;; lines 3 to 10 painted: a line end typed at the end of line 5 opens an unpainted line 6 and moves the rest on;
+  ;; line 5 taken away whole closes the gap; text typed in a line moves nothing and makes nothing
+  (let ((colours (rowpaint::make-rowpaint-colours)) (red '("#ff0000" . nil)))
+    (rowpaint::rowpaint-change-runs colours '((2 . 9)) (constantly red))
+    (true (rowpaint-test-follow colours '(4 6 4 6 1 0)))
+    (is equal '(2 3 4 6 7 8 9 10) (rowpaint-test-lines colours))
+    (true (rowpaint-test-follow colours '(5 0 6 0 0 0)) "line 6, unpainted, taken away whole")
+    (is equal '(2 3 4 5 6 7 8 9) (rowpaint-test-lines colours))
+    (true (rowpaint-test-follow colours '(2 0 2 0 1 0)) "a line end typed at the start of line 3")
+    (is equal '(3 4 5 6 7 8 9 10) (rowpaint-test-lines colours))
+    (let ((roots (rowpaint::rowpaint-colours-roots colours)))
+      (false (rowpaint-test-follow colours '(5 2 5 2 0 1)) "a character typed in line 6")
+      (true (eq roots (rowpaint::rowpaint-colours-roots colours))))
+    (true (rowpaint-test-follow colours '(4 3 6 1 0 0)) "the end of line 5 to the start of line 7 taken away")
+    (is equal '(3 4 5 6 7 8) (rowpaint-test-lines colours) "line 5 keeps its colours, 6 and 7 go")
+    (is equal '(nil) (list (rowpaint-test-runs-problem colours nil)))))
+
+(define-test (rowpaint painted-text-follows-edits-in-its-line)
+  ;; 1:5-1:10 painted: typed inside it widens it, typed just before it moves it, typed just after it leaves it;
+  ;; text taken away inside narrows it, and all of it taken away takes it away
+  (let ((green '("#00ff00" . nil)))
+    (flet ((piece (&rest edits)
+             (let ((colours (rowpaint::make-rowpaint-colours)))
+               (rowpaint::rowpaint-change-runs colours '() (constantly green)
+                                               (list (cons (rowpaint::rowpaint-position 0 4)
+                                                           (rowpaint::rowpaint-position 0 9))))
+               (apply #'rowpaint-test-follow colours edits)
+               (mapcar (lambda (piece) (list (first piece) (second piece))) (rowpaint-test-pieces colours)))))
+      (is equal '(((0 4) (0 10))) (piece '(0 6 0 6 0 1)) "1:5-1:11")
+      (is equal '(((0 5) (0 10))) (piece '(0 4 0 4 0 1)) "moved on")
+      (is equal '(((0 4) (0 9))) (piece '(0 10 0 10 0 1)) "as it was")
+      (is equal '(((0 7) (0 12))) (piece '(0 0 0 0 0 3)) "three typed before it")
+      (is equal '(((1 4) (1 9))) (piece '(0 0 0 0 1 0)) "a line end typed before it")
+      (is equal '(((0 4) (0 7))) (piece '(0 5 0 7 0 0)) "two taken away inside")
+      (is equal '() (piece '(0 4 0 10 0 0)) "all taken away")
+      (is equal '(((0 2) (0 4))) (piece '(0 2 0 7 0 0)) "its start taken away with what was before it")
+      (is equal '(((0 4) (1 3))) (piece '(0 6 0 6 1 0)) "a line end typed inside it: it goes on to the next line"))))
+
+(define-test (rowpaint edits-followed-at-small-cost)
+  ;; 100,000 runs of lines painted apart: a character typed in a painted line makes nothing, and a line end typed
+  ;; near the start makes the one chunk it meets again and a few nodes of the tree, never the runs after it again
+  (let ((colours (rowpaint::make-rowpaint-colours)))
+    (rowpaint::rowpaint-change-runs colours (loop for line below 200000 by 2 collect line)
+                                    (constantly '("#ff0000" . nil)))
+    (let ((typed (coerce '(10 3 10 3 0 1) '(simple-array fixnum (*))))
+          (line-end (coerce '(10 3 10 3 1 0) '(simple-array fixnum (*))))
+          (taken (coerce '(10 3 11 0 0 0) '(simple-array fixnum (*)))))
+      (rowpaint::rowpaint-follow-edits colours typed)
+      (let* ((before (sb-ext:get-bytes-consed))
+             (made (progn (rowpaint::rowpaint-follow-edits colours typed) (- (sb-ext:get-bytes-consed) before))))
+        (is = 0 made "octets made for a character typed"))
+      ;; on average over many keys, a line end typed and taken away again
+      (let ((before (sb-ext:get-bytes-consed)))
+        (dotimes (n 100)
+          (rowpaint::rowpaint-follow-edits colours line-end)
+          (rowpaint::rowpaint-follow-edits colours taken))
+        (let ((made (round (- (sb-ext:get-bytes-consed) before) 200)))
+          (format t "~&rowpaint line end typed among 100,000 runs: ~:d octets~%" made)
+          ;; the chunk met made again and a few nodes come to about 9 KB; three chunks gathered and cut again
+          ;; came to 28 KB
+          (true (< made 12000) "~:d octets made for a line end typed" made)))
+      (rowpaint::rowpaint-follow-edits colours line-end)
+      (is equal '("#ff0000" . nil) (rowpaint::rowpaint-colours-at colours 199999) "the last run moved on a line")
+      (is eq nil (rowpaint-test-runs-problem colours nil)))))
+
+(define-test (rowpaint character-typed-before-a-piece-at-small-cost)
+  ;; 50,000 pieces of text painted: a character typed before one on its line makes the chunk it meets again, not
+  ;; those beside it
+  (let ((colours (rowpaint::make-rowpaint-colours))
+        (typed (coerce '(100001 2 100001 2 0 1) '(simple-array fixnum (*))))
+        (taken (coerce '(100001 2 100001 3 0 0) '(simple-array fixnum (*)))))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#00ff00" . nil))
+                                    (loop for line from 1 below 200000 by 4
+                                          collect (cons (rowpaint::rowpaint-position line 5)
+                                                        (rowpaint::rowpaint-position line 9))))
+    (rowpaint::rowpaint-follow-edits colours typed)
+    (rowpaint::rowpaint-follow-edits colours taken)
+    ;; on average over many keys, a character typed and taken away again
+    (let ((before (sb-ext:get-bytes-consed)))
+      (dotimes (n 100)
+        (rowpaint::rowpaint-follow-edits colours typed)
+        (rowpaint::rowpaint-follow-edits colours taken))
+      (let ((made (round (- (sb-ext:get-bytes-consed) before) 200)))
+        (format t "~&rowpaint character typed before a piece among 50,000: ~:d octets~%" made)
+        ;; the chunk met made again and a few nodes come to about 10 KB; three chunks gathered and cut again
+        ;; came to 42 KB
+        (true (< made 14000) "~:d octets made" made)))
+    (rowpaint::rowpaint-follow-edits colours typed)
+    (rowpaint::rowpaint-follow-edits colours typed)
+    (is equal '(((100001 7) (100001 11))) (mapcar (lambda (piece) (list (first piece) (second piece)))
+                                                  (remove 100001 (rowpaint-test-pieces colours)
+                                                          :key #'caar :test-not #'=)))))
+
+(defun rowpaint-test-follow-model (model edit)
+  "MODEL, a vector of the pair of each line from 0, as EDIT (ROWPAINT-TEST-FOLLOW) leaves it, by the rule a line
+keeps its colours by."
+  (destructuring-bind (first-line first-column last-line last-column lines columns) edit
+    (declare (ignore last-column columns))
+    (let ((made (make-list (1+ lines))))
+      (if (plusp first-column)
+          (setf (first made) (aref model first-line))
+          (setf (car (last made)) (aref model last-line)))
+      (coerce (append (coerce (subseq model 0 first-line) 'list) made
+                      (coerce (subseq model (1+ last-line)) 'list))
+              'vector))))
+
+(define-test (rowpaint painted-lines-follow-random-edits-as-a-table)
+  ;; random paints and edits of a file of many lines leave the lines painted as a plain table of them does, and the
+  ;; runs and painted text sorted, apart, joined and counted
+  (let ((*random-state* (sb-ext:seed-random-state 1313))
+        (pairs '(("#ff0000" . "#000000") ("#00ff00" . "#000000"))))
+    (dotimes (round 4)
+      (let ((colours (rowpaint::make-rowpaint-colours)) (model (make-array 3000 :initial-element nil)))
+        (dotimes (step 400)
+          (if (zerop (random 3))
+              (let* ((first (random 2900)) (last (+ first (random (if (zerop round) 3 60))))
+                     (pair (nth (random 2) pairs)))
+                (rowpaint::rowpaint-change-runs colours (list (cons first last)) (constantly pair)
+                                                (list (cons (rowpaint::rowpaint-position (random 2900) (random 20))
+                                                            (rowpaint::rowpaint-position (+ 2900 (random 10))
+                                                                                         (random 20)))))
+                (loop for line from first to last do (setf (aref model line) pair)))
+              (let* ((first-line (random 2900)) (last-line (+ first-line (random 4)))
+                     (edit (list first-line (random 3) last-line (random 3) (random 3) (random 3))))
+                (when (and (= first-line last-line) (< (fourth edit) (second edit)))
+                  (rotatef (second edit) (fourth edit)))
+                (apply #'rowpaint-test-follow colours (list edit))
+                (setf model (rowpaint-test-follow-model model edit))
+                (when (< (length model) 3000)
+                  (setf model (concatenate 'vector model (make-array (- 3000 (length model)) :initial-element nil))))))
+          (let ((problem (or (rowpaint-test-runs-problem colours nil) (rowpaint-test-runs-problem colours nil t)
+                             (loop for line below 2800
+                                   unless (equal (aref model line) (rowpaint::rowpaint-colours-at colours line))
+                                     return (format nil "line ~d is ~s, not ~s" line
+                                                    (rowpaint::rowpaint-colours-at colours line) (aref model line))))))
+            (when problem
+              (true nil "round ~d step ~d: ~a" round step problem)
+              (return))))))))
+
+;;; The edits of one change followed in one pass
+
+(defun rowpaint-test-random-change (lines)
+  "A change of a text of LINES lines as FOLLOW-EDITS tells it, a list of edits (ROWPAINT-TEST-FOLLOW) in the order
+of their places and apart: one to forty, now and then several on one line, some joining lines or putting them in."
+  (let ((edits '()) (line (random lines)) (column -1))
+    (dotimes (k (if (zerop (random 3)) 1 (1+ (random 40))))
+      (let* ((last-line (+ line (if (zerop (random 2)) 0 (random 3))))
+             (first-column (if (minusp column) (random 14) (+ column (random 3))))
+             (last-column (if (= line last-line) (+ first-column (random 4)) (random 14))))
+        (push (list line first-column last-line last-column (if (zerop (random 2)) 0 (random 3)) (random 4)) edits)
+        (if (and (= line last-line) (zerop (random 3)))
+            (setf column (1+ last-column))
+            (setf column -1 line (+ last-line 1 (random (if (zerop (random 3)) 2 40)))))))
+    (nreverse edits)))
+
+(define-test (rowpaint changes-of-many-edits-follow-as-each-edit-alone)
+  ;; colours of thousands of runs and pieces, across many chunks: a change of many edits, followed in one pass,
+  ;; leaves them as each of its edits followed alone does, the last first, and the chunks, tree and counts sound
+  (let ((*random-state* (sb-ext:seed-random-state 2718))
+        (pairs '(("#ff0000" . nil) ("#00ff00" . nil) ("#0000ff" . "#000000"))))
+    (flet ((made ()
+             (let ((colours (rowpaint::make-rowpaint-colours)) (runs (make-array 3000)) (given (make-array 3000))
+                   (pieces (make-array 1500)) (piece-pairs (make-array 1500)))
+               (dotimes (n 3000)
+                 (setf (svref runs n) (cons (* 2 n) (* 2 n)) (svref given n) (nth (mod n 2) pairs)))
+               (dotimes (n 1500)
+                 (setf (svref pieces n) (cons (rowpaint::rowpaint-position (* 4 n) 2)
+                                              (rowpaint::rowpaint-position (* 4 n) 6))
+                       (svref piece-pairs n) (nth (mod n 3) pairs)))
+               (rowpaint::rowpaint-set-runs colours runs given pieces piece-pairs)
+               colours)))
+      (let ((together (made)) (alone (made)))
+        (dotimes (step 300)
+          (if (zerop (random 8))
+              (let ((lines (list (let ((first (random 6000))) (cons first (+ first (random 300))))))
+                    (pieces (list (let ((line (random 6000)))
+                                    (cons (rowpaint::rowpaint-position line (random 8))
+                                          (rowpaint::rowpaint-position (+ line (random 3)) (+ 8 (random 8)))))))
+                    (pair (nth (random 3) pairs)))
+                (dolist (colours (list together alone))
+                  (rowpaint::rowpaint-change-runs colours lines (constantly pair) pieces)))
+              (let ((edits (rowpaint-test-random-change 6000)))
+                (apply #'rowpaint-test-follow together edits)
+                (dolist (edit (reverse edits))
+                  (rowpaint-test-follow alone edit))))
+          (let ((problem (or (rowpaint-test-runs-problem together nil) (rowpaint-test-runs-problem together nil t)
+                             (and (not (equal (rowpaint-test-pieces together) (rowpaint-test-pieces alone)))
+                                  "the painted text differs")
+                             (and (not (equal (rowpaint-test-lines together) (rowpaint-test-lines alone)))
+                                  "the painted lines differ")
+                             (loop for line in (rowpaint-test-lines alone)
+                                   unless (equal (rowpaint::rowpaint-colours-at together line)
+                                                 (rowpaint::rowpaint-colours-at alone line))
+                                     return (format nil "line ~d in another pair" line)))))
+            (when problem
+              (true nil "step ~d: ~a" step problem)
+              (return))))
+        (true (> (rowpaint::rowpaint-tree-size (rowpaint::rowpaint-runs-root-tree (rowpaint::rowpaint-root together)))
+                 4)
+              "the runs in many chunks")))))
+
+(define-test (rowpaint edits-at-one-place-follow-as-each-edit-alone)
+  ;; two pieces apart in one pair; one change puts a character in at column 3 and takes columns 3 and 4 away there:
+  ;; the second edit joins the pieces, so the first, followed after it, widens the one piece they make
+  (let ((colours (rowpaint::make-rowpaint-colours)))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#00ff00" . nil))
+                                    (list (cons (rowpaint::rowpaint-position 0 0) (rowpaint::rowpaint-position 0 1))
+                                          (cons (rowpaint::rowpaint-position 0 4) (rowpaint::rowpaint-position 0 5))))
+    (true (rowpaint-test-follow colours '(0 2 0 2 0 1) '(0 2 0 4 0 0)))
+    (is equal '(((0 0) (0 4))) (mapcar (lambda (piece) (list (first piece) (second piece)))
+                                       (rowpaint-test-pieces colours)))))
+
+(define-test (rowpaint many-cursors-on-one-line-followed-at-small-cost)
+  ;; 2,000 pieces on one line and a character typed after each, as 2,000 cursors do: each piece moved on once by
+  ;; the columns put in before it, not once by each edit before it on the line
+  (let ((colours (rowpaint::make-rowpaint-colours)) (count 2000))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#00ff00" . nil))
+                                    (loop for n below count
+                                          collect (cons (rowpaint::rowpaint-position 5 (* 4 n))
+                                                        (rowpaint::rowpaint-position 5 (1+ (* 4 n))))))
+    (let ((edits (coerce (loop for n below count append (list 5 (+ 3 (* 4 n)) 5 (+ 3 (* 4 n)) 0 1))
+                         '(simple-array fixnum (*))))
+          (before (sb-ext:get-bytes-consed)))
+      (true (rowpaint::rowpaint-follow-edits colours edits))
+      (let ((made (- (sb-ext:get-bytes-consed) before)))
+        (format t "~&rowpaint 2,000 cursors on one line of 2,000 pieces: ~:d octets~%" made)
+        (true (< made 4000000) "~:d octets made" made)))
+    (is equal '((5 9995) (5 9996)) (let ((last (car (last (rowpaint-test-pieces colours)))))
+                                     (list (first last) (second last))))))
+
+(define-test (rowpaint replacements-side-by-side-followed-in-one-pass)
+  ;; 5,000 characters each replaced by one, side by side on a line, as replacing all of a run of one letter does,
+  ;; with a piece later on the line: one pass over the text, not a pass for each edit that touches the one before
+  (let ((colours (rowpaint::make-rowpaint-colours)) (count 5000))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#00ff00" . nil))
+                                    (list (cons (rowpaint::rowpaint-position 5 6000)
+                                                (rowpaint::rowpaint-position 5 6003))))
+    (let ((edits (coerce (loop for n below count append (list 5 n 5 (1+ n) 0 2)) '(simple-array fixnum (*))))
+          (before (sb-ext:get-bytes-consed)))
+      (true (rowpaint::rowpaint-follow-edits colours edits))
+      (let ((made (- (sb-ext:get-bytes-consed) before)))
+        (format t "~&rowpaint 5,000 replacements side by side: ~:d octets~%" made)
+        ;; about 500 octets an edit; a pass for each came to 1,900
+        (true (< made 5000000) "~:d octets made" made)))
+    (is equal '(((5 11000) (5 11003))) (mapcar (lambda (piece) (list (first piece) (second piece)))
+                                               (rowpaint-test-pieces colours)))))
+
+(define-test (rowpaint change-of-many-edits-followed-at-small-cost)
+  ;; one change putting a space at the start of 20,000 lines among 100,000 pieces of painted text, as indenting a
+  ;; region does: followed in one pass, it makes a few hundred octets an edit, not the chunks met again for each
+  (let ((colours (rowpaint::make-rowpaint-colours)) (edits (make-array (* 6 20000) :element-type 'fixnum)))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#00ff00" . nil))
+                                    (loop for line below 400000 by 4
+                                          collect (cons (rowpaint::rowpaint-position line 2)
+                                                        (rowpaint::rowpaint-position line 6))))
+    (dotimes (k 20000)
+      (replace edits (list (+ 200000 k) 0 (+ 200000 k) 0 0 1) :start1 (* 6 k)))
+    (let ((before (sb-ext:get-bytes-consed)))
+      (true (rowpaint::rowpaint-follow-edits colours edits))
+      (let ((made (- (sb-ext:get-bytes-consed) before)))
+        (format t "~&rowpaint 20,000 edits in one change among 100,000 pieces: ~:d octets~%" made)
+        (true (< made 8000000) "~:d octets made" made)))
+    (is equal '(((200000 3) (200000 7)) ((200004 3) (200004 7)))
+        (mapcar (lambda (piece) (list (first piece) (second piece)))
+                (remove-if-not (lambda (piece) (<= 200000 (caar piece) 200004)) (rowpaint-test-pieces colours))))
+    (is equal '((220000 2) (220000 6))
+        (let ((piece (find 220000 (rowpaint-test-pieces colours) :key #'caar)))
+          (list (first piece) (second piece))))
+    (is eq nil (rowpaint-test-runs-problem colours nil t))))
 
 (define-test (rowpaint one-paint-shares-the-chunks-it-does-not-meet)
   ;; one line painted near the top of colours of 100,000 runs, in a pair of its own or joining the runs beside it:
@@ -2202,49 +3064,69 @@ words, or NIL when nothing is."
           (setf (aref runs n) (cons (* 2 n) (* 2 n)) (aref given n) (nth (mod n 2) pairs)
                 (gethash (* 2 n) model) (nth (mod n 2) pairs)))
         (rowpaint::rowpaint-set-runs colours runs given)
-        (let ((before (rowpaint::rowpaint-runs-root-chunks (rowpaint::rowpaint-root colours)))
+        (let ((before (rowpaint-test-chunks (rowpaint::rowpaint-root colours)))
               (old (make-hash-table :test 'eq)))
           (loop for chunk across before do (setf (gethash chunk old) t))
           ;; between lines 1000 and 1002, both in the first pair
           (rowpaint::rowpaint-change-runs colours '(1001) (constantly pair))
           (setf (gethash 1001 model) pair)
-          (let* ((after (rowpaint::rowpaint-runs-root-chunks (rowpaint::rowpaint-root colours)))
+          (let* ((after (rowpaint-test-chunks (rowpaint::rowpaint-root colours)))
                  (shared (count-if (lambda (chunk) (gethash chunk old)) after)))
             (true (>= shared (- (length before) 3)) "~s: ~d of ~d chunks shared" pair shared (length before))
             (false (rowpaint-test-runs-problem colours model))))))))
 
 ;;; A change costs the chunks it meets, not every chunk
 
-(defun rowpaint-test-change-garbage (runs)
+(defun rowpaint-test-change-garbage (runs &optional follow)
   "The octets one change of one line makes on average in colours of RUNS runs of
 one line each, on every other line in two pairs in turn, a line between two
-runs painted and then cleared; and how many chunks the runs are in."
+runs painted and then cleared; with FOLLOW true, a line end typed at the start
+of line 11 and taken away again, as FOLLOW-EDITS tells it. And how many chunks
+the runs are in, and the microseconds a change took on average."
   (let ((colours (rowpaint::make-rowpaint-colours)) (pairs (vector '("#ff0000" . nil) '("#00ff00" . nil)))
         (lines (make-array runs)) (given (make-array runs))
         (paint (constantly '("#0000ff" . nil))) (clear (constantly nil))
+        (typed (coerce '(10 0 10 0 1 0) '(simple-array fixnum (*))))
+        (taken (coerce '(10 0 11 0 0 0) '(simple-array fixnum (*))))
         (*random-state* (sb-ext:seed-random-state 1216)))
     (dotimes (n runs)
       (setf (svref lines n) (cons (* 2 n) (* 2 n)) (svref given n) (svref pairs (mod n 2))))
     (rowpaint::rowpaint-set-runs colours lines given)
     (let ((gaps (loop repeat 200 collect (list (1+ (* 2 (random runs)))))))
       (tuatara.bench::wait-for-others-quiet)
-      (let ((before (tuatara.bench::bytes-consed)))
+      (let ((before (tuatara.bench::bytes-consed)) (began (get-internal-real-time)))
         (dolist (gap gaps)
-          (rowpaint::rowpaint-change-runs colours gap paint)
-          (rowpaint::rowpaint-change-runs colours gap clear))
+          (cond (follow (rowpaint::rowpaint-follow-edits colours typed)
+                        (rowpaint::rowpaint-follow-edits colours taken))
+                (t (rowpaint::rowpaint-change-runs colours gap paint)
+                   (rowpaint::rowpaint-change-runs colours gap clear))))
         (values (round (- (tuatara.bench::bytes-consed) before) (* 2 (length gaps)))
-                (length (rowpaint::rowpaint-runs-root-chunks (rowpaint::rowpaint-root colours))))))))
+                (rowpaint::rowpaint-tree-size (rowpaint::rowpaint-runs-root-tree (rowpaint::rowpaint-root colours)))
+                (round (* 1000000 (- (get-internal-real-time) began))
+                       (* 2 (length gaps) internal-time-units-per-second)))))))
 
 (define-test (rowpaint one-line-change-garbage-apart-from-the-chunk-count)
-  ;; a one-line change in colours of 1,000,000 runs makes, beyond the new vector of chunks and that of their first
-  ;; lines (16 octets a chunk), no more than twice what it makes in colours of 40 chunks
+  ;; a one-line change in colours of 1,000,000 runs makes no more than twice what it makes in colours of 40 chunks:
+  ;; the chunks it does not meet are shared, not copied
   (multiple-value-bind (small small-chunks) (rowpaint-test-change-garbage 5120)
     (multiple-value-bind (large large-chunks) (rowpaint-test-change-garbage 1000000)
       (format t "~&rowpaint garbage per one-line change: ~:d octets in ~:d chunks, ~:d in ~:d~%"
               small small-chunks large large-chunks)
       (true (> large-chunks (* 50 small-chunks)) "~:d chunks and ~:d" small-chunks large-chunks)
-      (true (<= (- large (* 16 large-chunks)) (* 2 small))
-            "~:d octets a change in ~:d chunks, ~:d in ~:d" large large-chunks small small-chunks))))
+      (true (<= large (* 2 small)) "~:d octets a change in ~:d chunks, ~:d in ~:d" large large-chunks small
+            small-chunks))))
+
+(define-test (rowpaint line-end-followed-at-a-cost-apart-from-the-chunk-count)
+  ;; a line end typed near the start of colours of 1,000,000 runs, and taken away, moves every run after it by a
+  ;; few nodes of the tree of chunks: it makes no more than half as much again as in colours of 40 chunks, and
+  ;; takes well under a millisecond
+  (multiple-value-bind (small small-chunks) (rowpaint-test-change-garbage 5120 t)
+    (multiple-value-bind (large large-chunks microseconds) (rowpaint-test-change-garbage 1000000 t)
+      (format t "~&rowpaint garbage per line end followed: ~:d octets in ~:d chunks, ~:d in ~:d, ~:d us~%"
+              small small-chunks large large-chunks microseconds)
+      (true (< microseconds 1000) "~:d microseconds a line end" microseconds)
+      (true (<= (* 2 large) (* 3 small)) "~:d octets a line end in ~:d chunks, ~:d in ~:d" large large-chunks small
+            small-chunks))))
 
 (define-test (rowpaint backwards-range-refused)
   ;; a range of lines or of text whose first is past its last is an error, the colours left as they were
@@ -2259,9 +3141,9 @@ runs painted and then cleared; and how many chunks the runs are in."
 (define-test (rowpaint run-lines-read-as-data)
   (flet ((line (&rest fields) (format nil "~{~a~^	~}" fields)))
     (is equal '(:paint ((0 . 99) (299 . 299) (399 . 409)) "#ff0000" nil)
-        (rowpaint::rowpaint-read-line (line "+" "1-100,300,400-410" "#FF0000" "-")))
-    (is equal '(:clear ((0 . 99) (299 . 299))) (rowpaint::rowpaint-read-line (line "-" "1-100,300")))
-    (is equal '(:paint ((11 . 11)) "#ffffff" nil) (rowpaint::rowpaint-read-line (line "+" "12" "#FFFFFF" "-"))
+        (rowpaint-test-read-line (line "+" "1-100,300,400-410" "#FF0000" "-")))
+    (is equal '(:clear ((0 . 99) (299 . 299))) (rowpaint-test-read-line (line "-" "1-100,300")))
+    (is equal '(:paint ((11 . 11)) "#ffffff" nil) (rowpaint-test-read-line (line "+" "12" "#FFFFFF" "-"))
         "a line of the first kind")
     (is equal (line "+" "1-100,300,400-410" "#ff0000" "-")
         (rowpaint::rowpaint-runs-line #\+ #(0 99 299 299 399 409) (rowpaint::rowpaint-colours-tail "#ff0000" nil)))
@@ -2271,7 +3153,7 @@ runs painted and then cleared; and how many chunks the runs are in."
                        (line "+" "1-100000000001" "#ffffff" "-") (line "+" "1--2" "#ffffff" "-")
                        (line "+" "+1" "#ffffff" "-") (line "-" "1" "#ffffff" "-") (line "+" "1")
                        (line "+" "1" "-" "-")))
-      (false (rowpaint::rowpaint-read-line bad) "~s" bad))))
+      (false (rowpaint-test-read-line bad) "~s" bad))))
 
 (defun rowpaint-test-colours-table (colours)
   "The lines COLOURS, a file's colours as runs, paints, as ROWPAINT-REPLAY's table holds them: a sorted list of
@@ -2391,7 +3273,7 @@ ROWPAINT-TEST-OLD-PAIR, then an @ line naming FILE of SIZE octets whose sum is S
     (with-rowpaint-test (dir)
       (let* ((path (rowpaint-test-file dir "o/had.log")) (sum (rowpaint-test-sum)) (old (old-journal path sum)))
         (tuatara:state-journal-append (rowpaint::rowpaint-journal-path sum)
-                                      (list (rowpaint::rowpaint-paint-line 20 "#ffffff" nil)))
+                                      (list (rowpaint-test-paint-line 20 "#ffffff" nil)))
         (multiple-value-bind (colours source bad note pairs forget) (rowpaint::rowpaint-read-colours path sum)
           (declare (ignore bad note pairs))
           (is eq :state source)
@@ -2403,7 +3285,7 @@ ROWPAINT-TEST-OLD-PAIR, then an @ line naming FILE of SIZE octets whose sum is S
         ;; an older rowpaint adds a line to it while it is carried over
         (sb-int:encapsulate 'rowpaint::rowpaint-carry-over 'added
                             (lambda (function &rest arguments)
-                              (tuatara:state-journal-append old (list (rowpaint::rowpaint-paint-line 20 "#ffffff" nil)))
+                              (tuatara:state-journal-append old (list (rowpaint-test-paint-line 20 "#ffffff" nil)))
                               (apply function arguments)))
         (unwind-protect
              (multiple-value-bind (colours source bad note pairs forget) (rowpaint::rowpaint-read-colours path sum)
@@ -2459,7 +3341,7 @@ ROWPAINT-TEST-OLD-PAIR, then an @ line naming FILE of SIZE octets whose sum is S
   ;; under a second
   (let* ((count 20000) (batches 0)
          (lines (loop for n below count
-                      collect (rowpaint::rowpaint-paint-line (- count n 1) (format nil "#~6,'0x" n) nil))))
+                      collect (rowpaint-test-paint-line (- count n 1) (format nil "#~6,'0x" n) nil))))
     (sb-int:encapsulate 'rowpaint::rowpaint-set-runs 'counted
                         (lambda (function &rest arguments) (incf batches) (apply function arguments)))
     (unwind-protect
@@ -2503,15 +3385,15 @@ colour, written as the journal writes it."
   (flet ((line (&rest fields) (format nil "~{~a~^	~}" fields))
          (place (line column) (rowpaint-test-place line column)))
     (is equal '(:paint ((0 . 99)) "#ff0000" nil ((11 3 11 9) (299 2 300 3)))
-        (rowpaint::rowpaint-read-line (line "+" "1-100,12:4-12:10,300:3-301:4" "#FF0000" "-")))
-    (is equal '(:clear () ((11 4 11 29))) (rowpaint::rowpaint-read-line (line "-" "12:5-12:30")))
+        (rowpaint-test-read-line (line "+" "1-100,12:4-12:10,300:3-301:4" "#FF0000" "-")))
+    (is equal '(:clear () ((11 4 11 29))) (rowpaint-test-read-line (line "-" "12:5-12:30")))
     (is equal (line "+" "1-100,12:4-12:10,300:3-301:4" "#ff0000" "-")
         (rowpaint::rowpaint-runs-line #\+ #(0 99) (rowpaint::rowpaint-colours-tail "#ff0000" nil)
                                       (vector (place 11 3) (place 11 9) (place 299 2) (place 300 3))))
     (is equal (line "-" "12:5-12:30") (rowpaint::rowpaint-runs-line #\- #() "" (vector (place 11 4) (place 11 29))))
     ;; the last line and column text may have, the column standing for the line's end
     (is equal '(:clear () ((0 0 2147483647 2147483647)))
-        (rowpaint::rowpaint-read-line (line "-" "1:1-2147483648:2147483648")))
+        (rowpaint-test-read-line (line "-" "1:1-2147483648:2147483648")))
     (is equal (line "-" "1:1-2147483648:2147483648")
         (rowpaint::rowpaint-runs-line #\- #() "" (vector 0 most-positive-fixnum)))
     (dolist (bad (list (line "+" "12:5-12:3" "#ffffff" "-") (line "+" "12:5-11:9" "#ffffff" "-")
@@ -2525,7 +3407,7 @@ colour, written as the journal writes it."
                        ;; colons and commas alone
                        (line "+" "::::" "#ffffff" "-") (line "+" ",,,," "#ffffff" "-") (line "-" ":,:,:")
                        (line "-" "1-2:::")))
-      (false (rowpaint::rowpaint-read-line bad) "~s" bad))
+      (false (rowpaint-test-read-line bad) "~s" bad))
     ;; a line of colons or of commas makes no sense, counted as such, never an error
     (multiple-value-bind (colours bad)
         (rowpaint::rowpaint-replay (list (line "+" "::::" "#ffffff" "-")
@@ -2567,13 +3449,13 @@ colour, written as the journal writes it."
                                                             (list (cons (rowpaint-test-place 500000 3)
                                                                         (rowpaint-test-place 500000 5)))))
                           (lambda () (rowpaint::rowpaint-change-runs colours '(700000) (constantly '("#0000ff"))))))
-      (let ((before (rowpaint::rowpaint-runs-root-chunks (rowpaint::rowpaint-root colours t)))
+      (let ((before (rowpaint-test-chunks (rowpaint::rowpaint-root colours t)))
             (old (make-hash-table :test 'eq)))
         (loop for chunk across before do (setf (gethash chunk old) t))
         (let ((consed (sb-ext:get-bytes-consed)))
           (funcall change)
           (let* ((garbage (- (sb-ext:get-bytes-consed) consed))
-                 (after (rowpaint::rowpaint-runs-root-chunks (rowpaint::rowpaint-root colours t)))
+                 (after (rowpaint-test-chunks (rowpaint::rowpaint-root colours t)))
                  (shared (count-if (lambda (chunk) (gethash chunk old)) after)))
             (format t "~&rowpaint a change beside a span of ~:d lines: ~:d octets made, ~:d of ~:d chunks shared~%"
                     span garbage shared (length after))
@@ -2869,3 +3751,253 @@ RUN-KEYS-IN-TURNS runs with KEYS."
                    (rowpaint::rowpaint-ranges buffer colours 10 (tuatara.buffer:buffer-size buffer))
                    "to the line's end, not past it"))
           (tuatara.buffer:kill-buffer buffer))))))
+
+;;; Spreadsheets
+
+(defun rowpaint-test-sheet (kind text journal &key (header t))
+  "The parts of the spreadsheet of KIND (:XLSX or :ODS) written from TEXT, a
+CSV, painted as the JOURNAL's lines say: an alist of each part's name and its
+text, and the ROWPAINT-SHEET."
+  (let* ((sheet (rowpaint::make-rowpaint-sheet kind (tuatara:make-rope text) 44 (rowpaint::rowpaint-replay journal)
+                                               header))
+         (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
+    (setf (rowpaint::rowpaint-sheet-at sheet) (rowpaint::rowpaint-sheet-start sheet))
+    (tuatara:zip-write (if (eq kind :xlsx)
+                           (rowpaint::rowpaint-xlsx-entries sheet)
+                           (rowpaint::rowpaint-ods-entries sheet))
+                       (lambda (octets) (loop for o across octets do (vector-push-extend o out))))
+    (let ((octets (coerce out '(simple-array (unsigned-byte 8) (*)))))
+      (values (mapcar (lambda (entry)
+                        (cons (getf entry :name)
+                              (tuatara:octets-string (tuatara.io:zip-entry-octets octets entry))))
+                      (tuatara.io:zip-entries octets))
+              sheet))))
+
+(defun rowpaint-test-part (parts name)
+  "The text of the part NAME of PARTS (ROWPAINT-TEST-SHEET)."
+  (cdr (assoc name parts :test #'string=)))
+
+(defparameter *rowpaint-test-csv* (format nil "~ca,b~%1,\"x\"\"y\"~%3,4~%" (code-char #xFEFF))
+  "A CSV with a byte-order mark, a header, and a quoted field holding a doubled quote.")
+
+(defparameter *rowpaint-test-journal*
+  (list (rowpaint-test-paint-line 1 "#ff0000" "#0000ff")
+        (format nil "+~c3:1-3:1~c#00ff00~c-" #\Tab #\Tab #\Tab)
+        (format nil "+~c3:3-3:3~c-~c#00ff00" #\Tab #\Tab #\Tab))
+  "Line 2 painted red on blue, the 3 of line 3 green text, the 4 after it on a green ground.")
+
+(define-test (rowpaint xlsx-carries-the-colours)
+  ;; a painted line's pair on every cell of its row; painted text's colour on its characters, its ground on its
+  ;; cell; every field as text, a doubled quote one, the byte-order mark no part of the first name
+  (multiple-value-bind (parts sheet) (rowpaint-test-sheet :xlsx *rowpaint-test-csv* *rowpaint-test-journal*)
+    (let ((rows (rowpaint-test-part parts "xl/worksheets/sheet1.xml"))
+          (styles (rowpaint-test-part parts "xl/styles.xml")))
+      (true (search "<c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a</t>" rows))
+      (true (search "<c r=\"A2\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1</t></is></c>" rows))
+      (true (search "<c r=\"B2\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">x&quot;y</t>" rows))
+      (true (search "<r><rPr><color rgb=\"FF00FF00\"/></rPr><t xml:space=\"preserve\">3</t></r>" rows))
+      (true (search "<c r=\"B3\" s=\"2\" t=\"inlineStr\">" rows))
+      (true (search "<color rgb=\"FFFF0000\"/>" styles))
+      (true (search "<fgColor rgb=\"FF0000FF\"/>" styles))
+      (true (search "<fgColor rgb=\"FF00FF00\"/>" styles))
+      (true (search "Target=\"worksheets/sheet1.xml\"" (rowpaint-test-part parts "xl/_rels/workbook.xml.rels")))
+      (true (search "/xl/worksheets/sheet1.xml" (rowpaint-test-part parts "[Content_Types].xml")))
+      (is = 2 (rowpaint::rowpaint-sheet-records sheet))
+      (is string= "2 records in 1 sheet" (rowpaint::rowpaint-sheet-words sheet)))))
+
+(define-test (rowpaint ods-carries-the-colours)
+  ;; the same in OpenDocument: the kind first, cell styles, spans of text colour, spaces kept
+  (multiple-value-bind (parts sheet)
+      (rowpaint-test-sheet :ods (format nil "a,b~%1,\"x\"\"y\"~%3,\"  4 5\"~%") *rowpaint-test-journal*)
+    (declare (ignore sheet))
+    (let ((content (rowpaint-test-part parts "content.xml")) (styles (rowpaint-test-part parts "styles.xml")))
+      (is string= "mimetype" (car (first parts)))
+      (true (search "<table:table-cell office:value-type=\"string\" table:style-name=\"ce1\"><text:p>x&quot;y</text:p>"
+                    content))
+      (true (search "<text:span text:style-name=\"T" content))
+      (true (search "<text:p><text:s/><text:s/>4 5</text:p>" content))
+      (true (search "fo:background-color=\"#0000ff\"" styles))
+      (true (search "fo:color=\"#ff0000\"" styles))
+      (true (search "content.xml" (rowpaint-test-part parts "META-INF/manifest.xml"))))))
+
+(define-test (rowpaint sheets-split-and-cut)
+  ;; past the rows a sheet holds the rows go on in another, the header atop each; fields past the columns left
+  ;; out and cells past the characters cut, both counted
+  (let ((rowpaint::*rowpaint-sheet-rows* 3) (rowpaint::*rowpaint-sheet-columns* 2)
+        (rowpaint::*rowpaint-cell-characters* 4))
+    (multiple-value-bind (parts sheet)
+        (rowpaint-test-sheet :xlsx (format nil "h1,h2,h3~%1,2,3~%4,5~%longer,6~%7,8~%9,0~%") '())
+      (is = 3 (rowpaint::rowpaint-sheet-sheets sheet))
+      (is = 5 (rowpaint::rowpaint-sheet-records sheet))
+      (is = 2 (rowpaint::rowpaint-sheet-columns-cut sheet) "h3 and 3")
+      (is = 1 (rowpaint::rowpaint-sheet-cells-cut sheet))
+      (is string= "5 records in 3 sheets, 2 fields past column 2 left out, 1 cell cut at 4 characters"
+          (rowpaint::rowpaint-sheet-words sheet))
+      (let ((third (rowpaint-test-part parts "xl/worksheets/sheet3.xml")))
+        (true (search ">h1<" third))
+        (true (search ">9<" third)))
+      (true (search ">long</t>" (rowpaint-test-part parts "xl/worksheets/sheet2.xml")))
+      (true (search "Sheet3" (rowpaint-test-part parts "xl/workbook.xml"))))))
+
+(define-test (rowpaint xlsx-text-read-back-as-written)
+  ;; Excel reads _xHHHH_ in a string as a character: one in the field kept by _x005F_ before it, and a character
+  ;; XML cannot hold written as _xHHHH_ rather than lost
+  (let ((parts (rowpaint-test-sheet :xlsx (format nil "a~%id_x0041_end~%b~cc_x12_~%" (code-char 1)) '())))
+    (let ((rows (rowpaint-test-part parts "xl/worksheets/sheet1.xml")))
+      (true (search ">id_x005F_x0041_end</t>" rows))
+      (true (search ">b_x0001_c_x12_</t>" rows)))))
+
+(define-test (rowpaint doubled-quote-split-by-painted-text-made-one)
+  ;; painted text beginning on the second quote of a doubled pair: the cell still reads one quote, in xlsx and ods
+  (let ((journal (list (format nil "+~c2:4-2:5~c#00ff00~c-" #\Tab #\Tab #\Tab)))
+        (text (format nil "h~%\"a\"\"b\"~%")))
+    (let ((rows (rowpaint-test-part (rowpaint-test-sheet :xlsx text journal) "xl/worksheets/sheet1.xml"))
+          (content (rowpaint-test-part (rowpaint-test-sheet :ods text journal) "content.xml")))
+      (true (search (concatenate 'string "<r><t xml:space=\"preserve\">a&quot;</t></r>"
+                                 "<r><rPr><color rgb=\"FF00FF00\"/></rPr><t xml:space=\"preserve\">b</t></r>")
+                    rows))
+      (false (search "&quot;&quot;" rows))
+      (true (search "<text:p>a&quot;<text:span text:style-name=\"T1\">b</text:span></text:p>" content)))))
+
+(define-test (rowpaint xlsx-cell-cut-counts-utf-16-units)
+  ;; Excel counts a character past the Basic Multilingual Plane as two of its 32,767: three such in a cell of four
+  ;; are cut to two in .xlsx; .ods counts characters and keeps all three
+  (let* ((rowpaint::*rowpaint-cell-characters* 4)
+         (face (code-char #x1F600))
+         (text (format nil "h~%~c~c~c~%" face face face)))
+    (multiple-value-bind (parts sheet) (rowpaint-test-sheet :xlsx text '())
+      (is = 1 (rowpaint::rowpaint-sheet-cells-cut sheet))
+      (true (search (format nil ">~c~c</t>" face face) (rowpaint-test-part parts "xl/worksheets/sheet1.xml"))))
+    (multiple-value-bind (parts sheet) (rowpaint-test-sheet :ods text '())
+      (is = 0 (rowpaint::rowpaint-sheet-cells-cut sheet))
+      (true (search (format nil ">~c~c~c<" face face face) (rowpaint-test-part parts "content.xml"))))))
+
+(define-test (rowpaint carriage-return-in-a-field-alike-in-both)
+  ;; a carriage return alone in a quoted field is a line end, one before a line feed no part of it: the same in
+  ;; .xlsx and .ods
+  (let ((text (format nil "h,i~%\"a~cb\",\"c~c~%d\"~%" #\Return #\Return)))
+    (let ((rows (rowpaint-test-part (rowpaint-test-sheet :xlsx text '()) "xl/worksheets/sheet1.xml"))
+          (content (rowpaint-test-part (rowpaint-test-sheet :ods text '()) "content.xml")))
+      (false (find #\Return rows))
+      (true (search (format nil ">a~%b</t>" ) rows))
+      (true (search (format nil ">c~%d</t>" ) rows))
+      (true (search "<text:p>a<text:line-break/>b</text:p>" content))
+      (true (search "<text:p>c<text:line-break/>d</text:p>" content)))))
+
+(define-test (rowpaint ods-text-escaped-a-stretch-at-a-time)
+  ;; the ordinary characters of a stretch are escaped in one call, not one call each
+  (let ((calls 0))
+    (sb-int:encapsulate 'tuatara:xml-escape 'count
+                        (lambda (function &rest arguments) (incf calls) (apply function arguments)))
+    (unwind-protect
+         (let ((content (rowpaint-test-part (rowpaint-test-sheet :ods (format nil "h~%abc&def~%") '()) "content.xml")))
+           (true (search "<text:p>abc&amp;def</text:p>" content)))
+      (sb-int:unencapsulate 'tuatara:xml-escape 'count))
+    (is = 2 calls "one for h, one for abc&def")))
+
+(define-test (rowpaint xlsx-colour-pairs-capped)
+  ;; past the most pairs a workbook takes, a cell of a new pair is written without its colours, and said
+  (let ((rowpaint::*rowpaint-sheet-styles* 2)
+        (journal (list (rowpaint-test-paint-line 1 "#ff0000" "#000000")
+                       (rowpaint-test-paint-line 2 "#00ff00" "#000000")
+                       (rowpaint-test-paint-line 3 "#0000ff" "#000000"))))
+    (multiple-value-bind (parts sheet) (rowpaint-test-sheet :xlsx (format nil "h~%1~%2~%3~%") journal)
+      (let ((rows (rowpaint-test-part parts "xl/worksheets/sheet1.xml")))
+        (true (search "<c r=\"A3\" s=\"2\" t=\"inlineStr\">" rows))
+        (true (search "<c r=\"A4\" t=\"inlineStr\"><is>" rows))
+        (true (search "<cellXfs count=\"3\">" (rowpaint-test-part parts "xl/styles.xml")))
+        (is = 1 (rowpaint::rowpaint-sheet-colours-cut sheet))
+        (is string= "3 records in 1 sheet, the colours of 1 cell left out past 2 pairs"
+            (rowpaint::rowpaint-sheet-words sheet))))))
+
+(defun rowpaint-test-records (text journal)
+  "The records of TEXT, a CSV with no header, painted as JOURNAL's lines say, each as ROWPAINT-NEXT-RECORD gives
+it."
+  (let ((sheet (rowpaint::make-rowpaint-sheet :xlsx (tuatara:make-rope text) 44 (rowpaint::rowpaint-replay journal)
+                                              nil)))
+    (loop for record = (rowpaint::rowpaint-next-record sheet)
+          while record
+          collect record)))
+
+(define-test (rowpaint lone-carriage-return-keeps-rows-on-their-lines)
+  ;; a carriage return alone ends a record but no line of the editor: the record after it is on the same line,
+  ;; its painted text found by its column there, and the rows after a line feed keep their own lines' colours
+  (let* ((text (format nil "a,b~cc,d~c~%e,f~%g,h~%" #\Return #\Return))
+         (journal (list (format nil "+~c2~c#ff0000~c-" #\Tab #\Tab #\Tab)
+                        (format nil "+~c1:5-1:5~c#00ff00~c-" #\Tab #\Tab #\Tab)))
+         (records (rowpaint-test-records text journal)))
+    (is = 4 (length records))
+    (is equal '(nil nil) (mapcar (lambda (cell) (car (fifth cell))) (first records)) "a,b on line 1 is not painted")
+    (is equal '(nil nil) (mapcar (lambda (cell) (car (fifth cell))) (second records)) "nor c,d after it")
+    (is equal '((0 1 "#00ff00")) (sixth (first (second records))) "the c of line 1, column 5, in its text colour")
+    (is equal '("#ff0000" "#ff0000") (mapcar (lambda (cell) (car (fifth cell))) (third records)) "e,f on line 2")
+    (is equal '(nil nil) (mapcar (lambda (cell) (car (fifth cell))) (fourth records)) "g,h on line 3")))
+
+(define-test (rowpaint long-rows-handed-on-before-a-thousand)
+  ;; rows of long records are handed on to be written once they hold enough characters, not only every thousand
+  ;; rows; a record past the most octets read is cut there, at a character's start, and said
+  (let ((rowpaint::*rowpaint-piece-characters* 30) (rowpaint::*rowpaint-record-most* 26) (puts 0))
+    (let ((sheet (rowpaint::make-rowpaint-sheet
+                  :xlsx (tuatara:make-rope (format nil "~{~a~%~}" (list (make-string 20 :initial-element #\a)
+                                                                        (make-string 20 :initial-element #\b)
+                                                                        (make-string 20 :initial-element #\c)
+                                                                        (format nil "~a~ce"
+                                                                                (make-string 25 :initial-element #\d)
+                                                                                (code-char 233)))))
+                  44 (rowpaint::make-rowpaint-colours) nil)))
+      (rowpaint::rowpaint-sheet-each-row sheet (make-string-output-stream)
+                                         (lambda (text) (declare (ignore text)) (incf puts))
+                                         (lambda (cells row) (declare (ignore cells row))))
+      (is = 2 puts "after the second row and after the fourth")
+      (is = 1 (rowpaint::rowpaint-sheet-records-cut sheet))
+      (true (search "1 record cut at" (rowpaint::rowpaint-sheet-words sheet))))))
+
+(define-test (rowpaint record-over-lines-takes-its-first-painted-line)
+  ;; a quoted field over two lines whose second line alone is painted: its row takes that line's pair
+  (let ((records (rowpaint-test-records (format nil "h~%\"x~%y\"~%") (list (format nil "+~c3~c-~c#0000ff" #\Tab #\Tab
+                                                                                     #\Tab)))))
+    (is equal '(nil . "#0000ff") (fifth (first (second records))))))
+
+(define-test (rowpaint record-of-many-lines-in-step-with-its-lines)
+  ;; a quoted field of many lines, each with painted text: four times the lines take about four times as long
+  (flet ((seconds (lines)
+           (let* ((text (format nil "\"~{x~*~^~%~}\"~%" (make-list lines)))
+                  (journal (list (format nil "+~c~{~d:1-~:*~d:1~^,~}~c#00ff00~c-" #\Tab
+                                         (loop for line from 1 to lines collect line) #\Tab #\Tab)))
+                  (colours (rowpaint::rowpaint-replay journal)))
+             (rowpaint-test-least-seconds
+              (lambda ()
+                (let ((sheet (rowpaint::make-rowpaint-sheet :xlsx (tuatara:make-rope text) 44 colours nil)))
+                  (rowpaint::rowpaint-next-record sheet)))))))
+    (let ((small (seconds 2000)) (large (seconds 8000)))
+      (format t "~&rowpaint record of 2,000 painted lines ~,3fs, of 8,000 ~,3fs~%" small large)
+      (true (< large (* 8 (max small 1/1000))) "~,3fs for 8,000 lines, ~,3fs for 2,000" large small))))
+
+(define-test (rowpaint wide-painted-record-in-time-in-step-with-its-fields)
+  ;; a record of many fields, each painted: four times the fields take about four times as long, not sixteen
+  (flet ((seconds (fields)
+           (let* ((text (format nil "~{f~d~^,~}~%" (loop for i below fields collect i)))
+                  (journal (list (format nil "+~c~{1:~d-1:~:*~d~^,~}~c#00ff00~c-" #\Tab
+                                         (loop for i below fields
+                                               for column = 1 then (+ column 2 (length (princ-to-string (1- i))))
+                                               collect column)
+                                         #\Tab #\Tab)))
+                  (colours (rowpaint::rowpaint-replay journal)))
+             (rowpaint-test-least-seconds
+              (lambda ()
+                (let ((sheet (rowpaint::make-rowpaint-sheet :xlsx (tuatara:make-rope text) 44 colours nil)))
+                  (rowpaint::rowpaint-next-record sheet)))))))
+    (let ((small (seconds 2000)) (large (seconds 8000)))
+      (format t "~&rowpaint record of 2,000 painted fields ~,3fs, of 8,000 ~,3fs~%" small large)
+      (true (< large (* 8 (max small 1/1000))) "~,3fs for 8,000 fields, ~,3fs for 2,000" large small))))
+
+(define-test (rowpaint many-styles-written-in-step-with-their-number)
+  ;; the styles part of a workbook of many colour pairs: four times the pairs take about four times as long
+  (flet ((seconds (count)
+           (let ((sheet (rowpaint::make-rowpaint-sheet :xlsx (tuatara:make-rope "") 44 nil nil)))
+             (dotimes (i count)
+               (rowpaint::rowpaint-style-number sheet (cons (format nil "#~6,'0x" i) (format nil "#~6,'0x" (+ i 7)))))
+             (rowpaint-test-least-seconds (lambda () (rowpaint::rowpaint-xlsx-styles sheet))))))
+    (let ((small (seconds 3000)) (large (seconds 12000)))
+      (format t "~&rowpaint styles of 3,000 pairs ~,3fs, of 12,000 ~,3fs~%" small large)
+      (true (< large (* 8 (max small 1/1000))) "~,3fs for 12,000 pairs, ~,3fs for 3,000" large small))))

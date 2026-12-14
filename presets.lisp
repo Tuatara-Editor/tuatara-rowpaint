@@ -60,7 +60,8 @@ gave for it, as (VALUE TABLE FAULTS).")
 (defun rowpaint-presets ()
   "The pairs *ROWPAINT-PRESETS* gives and the words saying what is wrong with
 it, as ROWPAINT-PRESETS-READ gives them: read again only when the setting has
-changed since it was last read. Complexity: O(1) while it has not changed."
+changed since it was last read. Complexity: O(the setting's entries) while it
+has not changed, the setting compared with the one read."
   (let ((value *rowpaint-presets*)
         (read *rowpaint-presets-read*))
     (unless (and read (equal (first read) value))
@@ -102,13 +103,6 @@ is one (C-u 3 M-x); NIL otherwise."
                                                      (char= #\Space (char keys (- (length keys) 2)))))))
     (cond ((and last alone (char<= #\1 last #\9)) (- (char-code last) (char-code #\0)))
           ((rowpaint-digit-p (prefix-argument)) (prefix-argument)))))
-
-(defun rowpaint-read-digit (prompt)
-  "Ask with PROMPT in the minibuffer for a digit from 1 to 9; refused, said,
-when the answer is not one."
-  (let* ((text (string-trim " " (read-string prompt)))
-         (digit (whole-number text :digits-only t :most-digits 1)))
-    (if (rowpaint-digit-p digit) digit (refuse "~a is not a digit from 1 to 9" text))))
 
 (defun rowpaint-pair-words (pair)
   "PAIR, (FG . BG), in words: #ffffff on #aa0000, a colour left as the line has

@@ -186,17 +186,11 @@ length)."
         (replace line tail :start1 end)
         line))))
 
-(defun rowpaint-paint-line (line fg bg &optional (tail (rowpaint-colours-tail fg bg)))
-  "The journal's line painting LINE (from 0) with the text colour FG and the
-ground BG, each #rrggbb or NIL for none, without its line end: +, its number
-from 1 and the two, apart by tabs. TAIL, their end of the line
-\(ROWPAINT-COLOURS-TAIL), may be given when it was made already."
-  (rowpaint-runs-line #\+ (vector line line) tail))
-
-(defun rowpaint-clear-line (line)
-  "The journal's line taking away the colours of LINE (from 0), without its
-line end: -, a tab and its number from 1."
-  (rowpaint-runs-line #\- (vector line line) ""))
+(defun rowpaint-clear-all-line ()
+  "The journal's line taking away the colours of every line and all text: -,
+a tab, every line a run may name and every place a span may."
+  (rowpaint-runs-line #\- (vector 0 (1- *rowpaint-line-most*)) ""
+                      (vector 0 (rowpaint-position (1- +rowpaint-line-columns+) (rowpaint-line-end)))))
 
 (defun rowpaint-pair-line (digit fg bg)
   "The journal's line giving this file's own pair of colours for DIGIT (1 to
@@ -300,36 +294,17 @@ Complexity: O(TEXT)."
                       (when (and (or fg no-fg) (or bg no-bg) (or fg bg))
                         (if (char= sign #\=) (values :pair head fg bg) (values :paint head fg bg spans)))))))))))))
 
-(defun rowpaint-read-line (text)
-  "What TEXT, a line of a journal or a file of colours, says, read as data
-\(ROWPAINT-READ-LINE-FIELDS) as a list: (:PAINT RUNS FG BG), (:CLEAR RUNS),
-\(:PAIR DIGIT FG BG) or (:UNPAIR DIGIT), RUNS a list of (FIRST . LAST), lines
-from 0, and for a line naming spans of text a list of them after, each
-\(LINE COLUMN LAST-LINE LAST-COLUMN) from 0; NIL when it makes no sense.
-Complexity: O(TEXT)."
-  (multiple-value-bind (kind number fg bg spans) (rowpaint-read-line-fields text)
-    (let ((runs (and (member kind '(:paint :clear))
-                     (loop for at from 0 below (length number) by 2
-                           collect (cons (aref number at) (aref number (1+ at))))))
-          (spans (loop for at from 0 below (length spans) by 2
-                       collect (multiple-value-call #'list (rowpaint-line-column (aref spans at))
-                                 (rowpaint-line-column (aref spans (1+ at)))))))
-      (case kind
-        (:paint (if spans (list kind runs fg bg spans) (list kind runs fg bg)))
-        (:clear (if spans (list kind runs spans) (list kind runs)))
-        (:pair (list kind number fg bg))
-        (:unpair (list kind number))))))
-
 (defun rowpaint-data-line-p (line)
   "True when LINE, a line of a journal or a file of colours, may tell colours:
 not empty, and not an @ or # line telling what the file is."
   (and (plusp (length line)) (char/= (char line 0) #\@) (char/= (char line 0) #\#)))
 
 (defun rowpaint-replay (lines)
-  "The colours LINES, a journal's or a colours file's, leave, as three
+  "The colours LINES, a journal's or a colours file's, leave, as four
 values: the colours of the file's lines and text (ROWPAINT-COLOURS); how many
-of LINES made no sense; and the file's own pairs of colours, a table from
-each digit to (FG . BG), which other threads may read while it is changed.
+of LINES made no sense; the file's own pairs of colours, a table from each
+digit to (FG . BG), which other threads may read while it is changed; and how
+many of LINES paint or clear lines or text.
 LINES is a list of lines, or a function of one argument, REPLAY, that calls
 REPLAY with each line in turn, so that the lines are read one at a time and
 never held at once (ROWPAINT-REPLAY-JOURNAL). A line beginning @ or # tells
@@ -341,7 +316,7 @@ share one pair (FG . BG), and runs touching the run of the line before in the
 same pair are taken as one, so that a journal of the first kind, one line a
 painted line, costs about what its runs cost. Complexity: O(LINES + R log R +
 S log S), R the runs and S the spans the lines name."
-  (let ((colours (make-rowpaint-colours)) (pairs (make-hash-table :synchronized t)) (bad 0)
+  (let ((colours (make-rowpaint-colours)) (pairs (make-hash-table :synchronized t)) (bad 0) (painting 0)
         (cache (make-hash-table)) (shared (make-hash-table :test 'equal)) (last nil)
         ;; every run named, in the order read: its first and last line and its pair, NIL for none
         (firsts (make-array 64 :element-type 'fixnum :adjustable t :fill-pointer 0))
@@ -373,15 +348,17 @@ S log S), R the runs and S the spans the lines name."
                  (multiple-value-bind (kind number fg bg spans) (rowpaint-read-line-fields line cache)
                    (case kind
                      ;; the colours are the cache's strings, so the pair of the line before is found by EQ
-                     (:paint (let ((pair (if (and last (eq fg (car last)) (eq bg (cdr last)))
+                     (:paint (incf painting)
+                             (let ((pair (if (and last (eq fg (car last)) (eq bg (cdr last)))
                                              last
                                              (setf last (let ((pair (cons fg bg)))
                                                           (or (gethash pair shared)
                                                               (setf (gethash pair shared) pair)))))))
                                (gather number pair)
                                (when spans (gather-text spans pair))))
-                     (:clear (gather number nil)
-                      (when spans (gather-text spans nil)))
+                     (:clear (incf painting)
+                             (gather number nil)
+                             (when spans (gather-text spans nil)))
                      (:pair (setf (gethash number pairs) (cons fg bg)))
                      (:unpair (remhash number pairs))
                      (t (incf bad)))))))
@@ -392,7 +369,7 @@ S log S), R the runs and S the spans the lines name."
         (rowpaint-set-latest-runs colours firsts lasts given))
       (when (plusp (length text-firsts))
         (rowpaint-set-latest-runs colours text-firsts text-lasts text-given t)))
-    (values colours bad pairs)))
+    (values colours bad pairs painting)))
 
 (defun rowpaint-file-meta (line)
   "The fields of LINE, a journal's, when it is the @ line telling which file
@@ -617,9 +594,9 @@ background."
       (cond ((null fields)
              (values nil (if (stringp lines) lines (format nil "~a is not a file of colours" (native-file-name path)))))
             ((equal kind "pairs")
-             (multiple-value-bind (colours bad pairs) (rowpaint-replay lines)
-               (values :pairs (make-rowpaint-colours)
-                       (+ bad (rowpaint-painted-count colours) (rowpaint-runs-count colours t)) pairs)))
+             (multiple-value-bind (colours bad pairs painting) (rowpaint-replay lines)
+               (declare (ignore colours))
+               (values :pairs (make-rowpaint-colours) (+ bad painting) pairs)))
             ((not (sha256-hex-p sum)) (values nil (format nil "~a is not a file of colours" (native-file-name path))))
             (t (multiple-value-bind (colours bad pairs) (rowpaint-replay lines)
                  (values sum colours bad pairs)))))))
@@ -656,36 +633,48 @@ is given its colours the same way. Complexity: O(MAPPINGS) a line."
               (and (or fg bg) (cons fg bg))))
           had))))
 
+(defun rowpaint-pair-changes (pairs changes)
+  "Give PAIRS, a file's own pairs by digit, the pairs CHANGES say, in place:
+each (DIGIT . OWN), OWN the file's own pair for DIGIT, (FG . BG), or NIL to
+take it away so that *ROWPAINT-PRESETS*' stands. Three values: the journal's
+lines for the pairs that changed, a list in order; the mappings (OLD . NEW)
+from each pair a digit painted with before to the one it paints with after,
+where both are and differ, every one worked out from the pairs as they were
+before any change, for ROWPAINT-RECOLOUR, so that pairs swapped stay apart;
+and for each of CHANGES (DIGIT . PAIR), the pair DIGIT paints with after.
+Complexity: O(CHANGES)."
+  (let ((olds (loop for (digit) in changes collect (rowpaint-pairs-pair pairs digit)))
+        (journal '()) (mappings '()) (now '()))
+    (loop for (digit . own) in changes
+          for old in olds
+          do (unless (equal own (gethash digit pairs))
+               (if own (setf (gethash digit pairs) own) (remhash digit pairs))
+               (push (rowpaint-pair-line digit (car own) (cdr own)) journal))
+             (let ((new (rowpaint-pairs-pair pairs digit)))
+               (push (cons digit new) now)
+               (when (and old new (not (equal old new)))
+                 (push (cons old new) mappings))))
+    (values (nreverse journal) (nreverse mappings) (nreverse now))))
+
 (defun rowpaint-give-pairs (colours pairs changes)
   "Give a file whose colours are COLOURS and whose own pairs are PAIRS (as
-ROWPAINT-REPLAY gives them, both changed in place) the pairs CHANGES say:
-each (DIGIT . OWN), OWN the file's own pair for DIGIT, (FG . BG), or NIL to
-take it away so that *ROWPAINT-PRESETS*' stands. The lines painted in a
-pair a digit gave before are painted in the one it gives after, every
-change worked out from the pairs as they were before any of them, in one
-pass (ROWPAINT-RECOLOUR), so that pairs swapped stay apart, and the text
-painted in them so too. Two values: the journal's lines for what changed, a
-list or a function giving them (ROWPAINT-JOURNAL-JOIN), NIL for none; and how
-many lines changed, a line whose painted text changed counted too.
-Complexity: O(runs x CHANGES)."
-  (let ((journal '()) (mappings '()))
-    (let ((olds (loop for (digit) in changes collect (rowpaint-pairs-pair pairs digit))))
-      (loop for (digit . own) in changes
-            for old in olds
-            unless (equal own (gethash digit pairs))
-              do (if own (setf (gethash digit pairs) own) (remhash digit pairs))
-                 (push (rowpaint-pair-line digit (car own) (cdr own)) journal)
-                 (let ((new (rowpaint-pairs-pair pairs digit)))
-                   (when (and old new (not (equal old new)))
-                     (push (cons old new) mappings)))))
+ROWPAINT-REPLAY gives them, both changed in place) the pairs CHANGES say
+\(ROWPAINT-PAIR-CHANGES). The lines painted in a pair a digit gave before
+are painted in the one it gives after, in one pass (ROWPAINT-RECOLOUR), and
+the text painted in them so too. Three values: the journal's lines for what
+changed, a list or a function giving them (ROWPAINT-JOURNAL-JOIN), NIL for
+none; how many lines changed, a line whose painted text changed counted too;
+and the pairs each digit changed paints with after, as ROWPAINT-PAIR-CHANGES
+gives them. Complexity: O(runs x CHANGES)."
+  (multiple-value-bind (journal mappings now) (rowpaint-pair-changes pairs changes)
     (if mappings
         (multiple-value-bind (changed count deltas given text-changed text-count)
-            (rowpaint-change-runs colours :all (rowpaint-recolour (nreverse mappings)))
+            (rowpaint-change-runs colours :all (rowpaint-recolour mappings))
           (declare (ignore deltas given))
-          (values (rowpaint-journal-join (nreverse journal) (and (or changed text-changed)
-                                                                 (rowpaint-run-changes-journal changed text-changed)))
-                  (+ count text-count)))
-        (values (nreverse journal) 0))))
+          (values (rowpaint-journal-join journal (and (or changed text-changed)
+                                                      (rowpaint-run-changes-journal changed text-changed)))
+                  (+ count text-count) now))
+        (values journal 0 now))))
 
 (defun rowpaint-round-colour (colour)
   "COLOUR, #rrggbb, its red, green and blue each rounded to the nearest of
@@ -711,20 +700,21 @@ grounds counted together. Complexity: O(the pairs)."
 #rrggbb or NIL: what a colour a pair leaves out is drawn in."
   (cons (face-attribute :default :fg) (face-attribute :default :bg)))
 
-(defun rowpaint-make-readable (colours pairs &optional (theme (rowpaint-theme-colours)))
+(defun rowpaint-make-readable (colours pairs theme)
   "Take in place each pair of colours of COLOURS and PAIRS (a file's lines and
 its own pairs, from outside) as it is shown. When they hold more than
 *ROWPAINT-OUTSIDE-COLOURS-MOST* colours, each is rounded to one of 4,096
 \(ROWPAINT-ROUND-COLOUR), so that a file from outside makes no more faces than
 the terminal does; fewer are left as they are. A pair whose text colour and
 ground stand less than *ROWPAINT-LEAST-CONTRAST* apart, a colour left out
-taken as the window's (THEME, (FG . BG), as ROWPAINT-THEME-COLOURS gives it),
-is made readable: its ground kept, its text drawn in the window's text or
-ground colour, whichever reads better on it (READABLE-TEXT-COLOUR), as the
-terminal draws a program's unreadable text. Each pair is worked out once,
-however many lines it paints. How many pairs were made readable, and true as
-a second value when the colours were rounded. Complexity: O(the pairs +
-runs)."
+taken as the window's (THEME, (FG . BG), as ROWPAINT-THEME-COLOURS gave it on
+the editor's thread), is made readable: its ground kept, its text drawn in
+THEME's text or ground colour, whichever reads better on it
+\(READABLE-TEXT-COLOUR), as the terminal draws a program's unreadable text;
+no face is looked at, so a job's thread may call it. Each pair is worked out
+once, however many lines it paints. How many pairs were made readable, and
+true as a second value when the colours were rounded. Complexity: O(the
+pairs + runs)."
   (let ((made 0)
         (text (car theme))
         (paper (cdr theme))
@@ -741,7 +731,7 @@ runs)."
                       (fg (or (car colours) text)) (bg (or (cdr colours) paper))
                       (ratio (and fg bg (contrast-ratio fg bg)))
                       (readable (and ratio (< ratio *rowpaint-least-contrast*) bg
-                                     (colour-hex (readable-text-colour bg)))))
+                                     (colour-hex (readable-text-colour bg text paper)))))
                  (cond (readable (incf made) (cons readable (cdr colours)))
                        (t colours)))))
       (dolist (pair (rowpaint-pairs-painted colours))

@@ -8,9 +8,11 @@ your own, as a reader marks a page.
 
 You give a line, or text you have selected, a text colour, a ground, or both,
 written as =#RRGGBB=. The colours stay with the file: open it again tomorrow,
-or open a copy of it anywhere, and the same lines and text are painted. Change
-the file in any way and its colours are gone, for it is no longer the file
-you painted.
+or open a copy of it anywhere, and the same lines and text are painted. Edit
+it in Tuatara and the colours move with the lines and the text they are on;
+save it and they are kept for the file as it is now, while the file as it was
+keeps its own. A file changed by another program shows no colours until you
+paint it.
 
 rowpaint works in any buffer that visits a file: a log, a CSV, plain text,
 source code. It never changes the file, and painting writes nothing beside
@@ -19,7 +21,7 @@ it. Nothing is ever written in a directory set as evidence
 
 ** Keys
 
-Every command is under ~C-c P~, in every mode of a file's text:
+Painting is under ~C-c P~, in every mode of a file's text:
 
 | Key              | What it does                                    |
 |------------------+-------------------------------------------------|
@@ -30,5 +32,7 @@ Every command is under ~C-c P~, in every mode of a file's text:
 | ~C-c P t~        | Hide the colours of this buffer, or show them   |
 | ~C-c P l~        | List the painted lines and text, go to one      |
 | ~C-c P m~        | The manager: pairs, and every file with colours |
-| ~C-c P e~        | Copy the colours out to a file                  |
-| ~C-c P i~        | Read colours back from a file                   |
+
+Copying colours out, reading them back and writing a spreadsheet are keys of
+the manager (chapter 4), and commands for ~M-x~: =rowpaint-export=,
+=rowpaint-import=, =rowpaint-export-xlsx= and =rowpaint-export-ods=.

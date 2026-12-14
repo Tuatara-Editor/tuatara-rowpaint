@@ -67,14 +67,16 @@ where the pair comes from (this file, the file beside it, the setting, or none)
 and how many lines (the =Lines= column) and how many pieces of painted text (the
 =Pieces= column) of the file it paints. Under them is a section for each file
 whose colours the state directory keeps. Its heading is its name, with the count
-of its painted lines and pieces of text, and =not there now= when it is gone.
-Two lines under it say where it was last opened, alone on the first, shortened
-in the middle only when longer than 76 characters (its first name and as many of
-its last names as fit kept, =~/…/testdata/milgantic.csv=), then its size, its
-painted lines, its pieces of painted text and when its colours last changed on
-the second. Keys on either line act on the file as on its heading. Each has all
-nine pairs under it, its own or else the setting's, with where they come from
-and how many lines and pieces of text they paint.
+of its painted lines and pieces of text, and =not there now= when it is gone;
+the whole entry of a file that is gone, its heading and its pairs, is dimmed in
+your theme, but for each pair's sample, still painted in its colours, and the
+words =not there now=. Two lines under it say where it was last opened, alone on
+the first, shortened in the middle only when longer than 76 characters (its
+first name and as many of its last names as fit kept, =~/…/logs/system.log=),
+then its size, its painted lines, its pieces of painted text and when its
+colours last changed on the second. Keys on either line act on the file as on
+its heading. Each has all nine pairs under it, its own or else the setting's,
+with where they come from and how many lines and pieces of text they paint.
 
 A pair of any file can be marked. On a row:
 
@@ -86,7 +88,7 @@ A pair of any file can be marked. On a row:
 | ~D~     | Set back the pairs marked =>=, or the one here, after asking |
 | ~C-c t~ | Give the pairs marked, or the one on the line, a text colour |
 | ~C-c g~ | Give them a ground                                           |
-| ~C-c b~ | Give them both                                               |
+| ~C-c s~ | Set both: a text colour and a ground                         |
 | ~C-c d~ | Take the file's own pair away: the setting's again           |
 
 Each asks for a colour as ~C-c P p~ does, says when a pair is under 3:1, and
@@ -102,22 +104,25 @@ of pairs, are each worked out from the pairs as they were before, so swapping
 two pairs keeps their lines apart. Taking a pair away, with ~C-c d~, ~x~ or ~D~,
 paints those lines and text in the setting's pair instead.
 
-~C-c e~ (or ~C-c P e~) with pairs marked writes a file of those pairs alone,
+~C-c e~ with pairs marked writes a file of those pairs alone,
 offered as =pairs.rowpaint= in the place =*copy-out-directory*= says. It is
 refused, and says so, when two marked pairs have the same digit and different
-colours. ~C-c P i~ in any file reads such a file: its pairs become that file's
-own, and the lines painted in a pair before are painted in its new colours.
+colours. ~C-c i~ on a file's line reads such a file: its pairs become that
+file's own, and the lines painted in a pair before are painted in its new
+colours.
 
 On a file's line, with none marked:
 
 | Key                | What it does                            |
 |--------------------+-----------------------------------------|
 | ~RET~, ~C-c o~     | Open the file, where it was last opened |
-| ~C-c e~, ~C-c P e~ | Copy its colours out to a file          |
+| ~C-c e~            | Copy its colours out to a file          |
+| ~C-c i~            | Read colours into it from a file        |
+| ~C-c E~            | Write it as a spreadsheet (a menu)      |
 | ~C-c k~            | Forget its colours, after asking        |
 
 A file that is no longer where it was last opened is listed after the others,
-with =not there now= beside its heading. Its colours stay kept. ~C-c P e~ on
+with =not there now= beside its heading. Its colours stay kept. ~C-c e~ on
 a line writes out the colours of the file that line is in, the file at hand's
 own pairs included.
 
