@@ -3833,6 +3833,27 @@ text, and the ROWPAINT-SHEET."
       (true (search "fo:color=\"#ff0000\"" styles))
       (true (search "content.xml" (rowpaint-test-part parts "META-INF/manifest.xml"))))))
 
+(define-test (rowpaint ods-text-styles-are-automatic-styles-before-the-body)
+  ;; LibreOffice drops a text style of the styles part that a span names: it is defined in the content, ahead of
+  ;; the body, and every span's style is defined there
+  (let* ((parts (rowpaint-test-sheet :ods (format nil "a,b~%1,2~%3,4~%") *rowpaint-test-journal*))
+         (content (rowpaint-test-part parts "content.xml"))
+         (head (search "<office:automatic-styles>" content))
+         (body (search "<office:body>" content))
+         (defined (search "<style:style style:name=\"T00ff00\" style:family=\"text\">" content))
+         (used 0))
+    (true (and head body defined (< head defined body)))
+    (false (search "style:family=\"text\"" (rowpaint-test-part parts "styles.xml")))
+    (loop with from = body
+          for at = (search "<text:span text:style-name=\"" content :start2 from)
+          while at
+          do (let* ((name-start (+ at (length "<text:span text:style-name=\"")))
+                    (name (subseq content name-start (position #\" content :start name-start))))
+               (incf used)
+               (true (search (format nil "<style:style style:name=\"~a\" " name) content :end2 body)))
+             (setf from (1+ at)))
+    (is = 1 used)))
+
 (define-test (rowpaint sheets-split-and-cut)
   ;; past the rows a sheet holds the rows go on in another, the header atop each; fields past the columns left
   ;; out and cells past the characters cut, both counted
@@ -3870,7 +3891,7 @@ text, and the ROWPAINT-SHEET."
                                  "<r><rPr><color rgb=\"FF00FF00\"/></rPr><t xml:space=\"preserve\">b</t></r>")
                     rows))
       (false (search "&quot;&quot;" rows))
-      (true (search "<text:p>a&quot;<text:span text:style-name=\"T1\">b</text:span></text:p>" content)))))
+      (true (search "<text:p>a&quot;<text:span text:style-name=\"T00ff00\">b</text:span></text:p>" content)))))
 
 (define-test (rowpaint xlsx-cell-cut-counts-utf-16-units)
   ;; Excel counts a character past the Basic Multilingual Plane as two of its 32,767: three such in a cell of four

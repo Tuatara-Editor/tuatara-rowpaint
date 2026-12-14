@@ -497,6 +497,31 @@ XML cannot hold is U+FFFD. Complexity: O(TO - FROM)."
                                (write-string "<text:line-break/>" out))))))
       (flush to))))
 
+(defun rowpaint-ods-text-style (colour)
+  "The name of the OpenDocument text style for the text colour COLOUR,
+#rrggbb: T and its digits, so that the content and its head agree without
+keeping a count. Complexity: O(1)."
+  (format nil "T~(~a~)" (remove #\# colour)))
+
+(defun rowpaint-ods-text-styles (sheet)
+  "The automatic styles of SHEET's .ods content for the text colours of its
+painted characters: one for each distinct colour in its colour store, which
+the whole content is read from before its first row is written. A reader may
+drop a style a span names from the styles part, so these go in the content.
+Complexity: O(colour runs)."
+  (let ((names (make-hash-table :test 'equal)))
+    (map-rowpaint-runs (lambda (from to pair)
+                         (declare (ignore from to))
+                         (when (car pair) (setf (gethash (rowpaint-ods-text-style (car pair)) names) (car pair))))
+                       (rowpaint-sheet-colours sheet) :text t)
+    (with-output-to-string (out)
+      (write-string "<office:automatic-styles>" out)
+      (maphash (lambda (name colour)
+                 (format out "<style:style style:name=\"~a\" style:family=\"text\">~
+                              <style:text-properties fo:color=\"~a\"/></style:style>" name colour))
+               names)
+      (write-string "</office:automatic-styles>" out))))
+
 (defun write-rowpaint-ods-cell (out sheet cell)
   "Write to OUT the CELL as an OpenDocument table cell: a string in its style,
 its painted characters spans of their colour."
@@ -509,8 +534,7 @@ its painted characters spans of their colour."
                (when (map-rowpaint-cell-text
                       (lambda (from to fg)
                         (if fg
-                            (progn (format out "<text:span text:style-name=\"T~d\">"
-                                           (rowpaint-style-number sheet (cons fg nil)))
+                            (progn (format out "<text:span text:style-name=\"~a\">" (rowpaint-ods-text-style fg))
                                    (rowpaint-ods-text out text from to)
                                    (write-string "</text:span>" out))
                             (rowpaint-ods-text out text from to)))
@@ -522,8 +546,8 @@ its painted characters spans of their colour."
   "Give PUT the content of SHEET's .ods file a piece at a time: every sheet,
 as many as its records need, in one spreadsheet."
   (let ((out (make-string-output-stream)))
-    (format out "~a<office:document-content ~a office:version=\"1.2\"><office:body><office:spreadsheet>"
-            *rowpaint-xml-head* *rowpaint-ods-names*)
+    (format out "~a<office:document-content ~a office:version=\"1.2\">~a<office:body><office:spreadsheet>"
+            *rowpaint-xml-head* *rowpaint-ods-names* (rowpaint-ods-text-styles sheet))
     (loop do (format out "<table:table table:name=\"Sheet~d\"><table:table-column/>" (1+ (rowpaint-sheet-sheets sheet)))
           while (prog1 (rowpaint-sheet-each-row sheet out put
                                                 (lambda (cells row)
@@ -536,9 +560,10 @@ as many as its records need, in one spreadsheet."
     (funcall put (get-output-stream-string out))))
 
 (defun rowpaint-ods-styles (sheet)
-  "The styles of SHEET's cells and painted characters as OpenDocument's
-styles part: a cell style ceN for each pair, a text style TN for each text
-colour of painted characters."
+  "The styles of SHEET's cells as OpenDocument's styles part: a cell style ceN
+for each pair. The text styles of painted characters are in the content
+(ROWPAINT-ODS-TEXT-STYLES). The cell styles stay here: they are known only
+once the rows are written."
   (with-output-to-string (out)
     (format out "~a<office:document-styles ~a office:version=\"1.2\"><office:styles>"
             *rowpaint-xml-head* *rowpaint-ods-names*)
@@ -546,10 +571,7 @@ colour of painted characters."
           do (format out "<style:style style:name=\"ce~d\" style:family=\"table-cell\">~
                           ~@[<style:table-cell-properties fo:background-color=\"~a\"/>~]~
                           ~@[<style:text-properties fo:color=\"~a\"/>~]</style:style>"
-                     number bg fg)
-             (when (and fg (null bg))
-               (format out "<style:style style:name=\"T~d\" style:family=\"text\">~
-                            <style:text-properties fo:color=\"~a\"/></style:style>" number fg)))
+                     number bg fg))
     (write-string "</office:styles></office:document-styles>" out)))
 
 (defun rowpaint-ods-entries (sheet)
