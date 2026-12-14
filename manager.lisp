@@ -404,11 +404,12 @@ files listed)."
 \(ROWPAINT-COLOURS-CHANGED), not while one is drawn. Complexity: O(1)."
   (setf *rowpaint-manager-stale* t))
 
-(defun rowpaint-manager-tick ()
+(defun rowpaint-manager-tick (editor)
   "Draw the rowpaint manager again when ROWPAINT-COLOURS-CHANGED-LATER asked
-for it; a function of *TICK-FUNCTIONS*, called before each frame: NIL, not
-called again before the next key. Complexity: O(1), else that of
+for it; a function of *TICK-FUNCTIONS*, called with EDITOR before each frame:
+NIL, not called again before the next key. Complexity: O(1), else that of
 ROWPAINT-COLOURS-CHANGED."
+  (declare (ignore editor))
   (when (shiftf *rowpaint-manager-stale* nil)
     (rowpaint-colours-changed))
   nil)

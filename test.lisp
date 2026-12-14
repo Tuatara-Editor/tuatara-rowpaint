@@ -687,6 +687,19 @@ its journal, as the manager gives one, its lines not recoloured."
       (rowpaint::rowpaint-keep buffer state journal)
       (rowpaint::rowpaint-colours-changed))))
 
+(define-test (rowpaint manager-drawn-again-by-the-tick-it-is-given)
+  ;; the editor calls each function of *tick-functions* with itself before a frame
+  (true (member 'rowpaint::rowpaint-manager-tick tuatara.command:*tick-functions*))
+  (let ((drawn 0) (rowpaint::*rowpaint-manager-stale* t))
+    (sb-int:encapsulate 'rowpaint::rowpaint-colours-changed 'count (lambda (f) (incf drawn) (funcall f)))
+    (unwind-protect
+         (progn (is eq nil (funcall 'rowpaint::rowpaint-manager-tick :editor))
+                (is = 1 drawn)
+                (false rowpaint::*rowpaint-manager-stale*)
+                (funcall 'rowpaint::rowpaint-manager-tick :editor)
+                (is = 1 drawn))
+      (sb-int:unencapsulate 'rowpaint::rowpaint-colours-changed 'count))))
+
 (define-test (rowpaint pairs-copied-out-and-read-back)
   (with-rowpaint-test (dir)
     (let ((path (rowpaint-test-file dir "pairs.csv")) (out (namestring (merge-pathnames "out/pairs" dir))))
