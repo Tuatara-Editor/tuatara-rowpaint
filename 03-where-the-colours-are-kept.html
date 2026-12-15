@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.65 and later</small>
+<small>for Tuatara 0.90.66 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -122,6 +122,12 @@ return inside a quoted field is a line end in both, and one just before a
 line feed is no part of it. A carriage return alone outside quotes ends a
 record, as it does in the CSV mode, but not the editor's line: the record
 after it takes the colours of that same line.</p>
+<p>When the buffer hides some of its records, by a search filter such as
+<kbd>C-x / H</kbd> or by a fold, it first asks <code>Export the hidden rows?</code>. With <kbd>y</kbd> they
+are written and marked hidden, so that LibreOffice and Excel open the sheet
+with those rows hidden; with <kbd>n</kbd> they are left out as if they were not there.
+A record over several lines that the buffer shows any line of counts as
+shown. The message says how many hidden records were marked or left out.</p>
 <p>It asks where in the minibuffer, offering the file's own directory first, as
 <code>*copy-out-directory*</code> says, and writes in the background, a piece at a time.
 It never writes over a file, and never in a directory set as evidence. A file
