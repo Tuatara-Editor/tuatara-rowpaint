@@ -54,13 +54,17 @@ pair of a cell (FG . BG) to its number, in the order met; SHEETS, how many
 begun; ROWS, the rows of the sheet being written; RECORDS, the records
 written; COLUMNS-CUT, CELLS-CUT, COLOURS-CUT and RECORDS-CUT, the fields
 left out, the cells cut short, the cells written without their colours and
-the records cut at *ROWPAINT-RECORD-MOST*; HELD, the characters of the rows
+the records cut at *ROWPAINT-RECORD-MOST*; FOLDS, when the buffer hid some
+of its lines as the export was asked for, what it hid (FOLDS-NOW), else NIL;
+HIDDEN, what is done with a record not shown, :MARK to write it marked
+hidden or :LEAVE to leave it out; HIDDEN-ROWS, the records not shown so
+marked or left out; HELD, the characters of the rows
 not yet handed on; SPANS, where the
 fields of a record are, used again for each (CSV-FIELD-SPANS); STARTS, where
 the lines of a record begin in its text, used again for each."
   kind rope delimiter colours header (at 0) (line 0) (column 0) heading
   (styles (make-hash-table :test 'equal)) (sheets 0) (rows 0) (records 0) (columns-cut 0) (cells-cut 0)
-  (colours-cut 0) (records-cut 0) (held 0)
+  (colours-cut 0) (records-cut 0) folds hidden (hidden-rows 0) (held 0)
   (spans (make-array 64 :element-type 'fixnum :initial-element 0))
   (starts (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)))
 
@@ -259,17 +263,29 @@ styles: then NIL."
   "Whether SHEET's sheet being written may take another row."
   (< (rowpaint-sheet-rows sheet) *rowpaint-sheet-rows*))
 
+(defun rowpaint-record-hidden-p (sheet start end)
+  "Whether the buffer hid every line of the record of SHEET's text from START
+below END when the export was asked for (SHEET's FOLDS, FOLDS-HIDE-LINE-P): a
+record it showed a line of is written as shown. O(lines of the record × log
+n) in what was hidden."
+  (let ((folds (rowpaint-sheet-folds sheet)) (rope (rowpaint-sheet-rope sheet)))
+    (and folds
+         (loop for line = start then (1+ (rope-line-end rope line))
+               while (< line end)
+               always (folds-hide-line-p folds line)))))
+
 (defun rowpaint-sheet-each-row (sheet out put function)
-  "Call FUNCTION with each row of the sheet SHEET begins now and its number
-from 1, to be written to OUT, a string stream whose text is given to PUT a
-thousand rows at a time, or once the rows hold *ROWPAINT-PIECE-CHARACTERS*:
-the header first when there is one, then records
-until the sheet is full or the text ends. True when records are left for
-another sheet."
+  "Call FUNCTION with each row of the sheet SHEET begins now, its number
+from 1 and whether it is to be marked hidden, to be written to OUT, a string
+stream whose text is given to PUT a thousand rows at a time, or once the
+rows hold *ROWPAINT-PIECE-CHARACTERS*: the header first when there is one,
+then records until the sheet is full or the text ends; a record hidden in
+the buffer (ROWPAINT-RECORD-HIDDEN-P) marked hidden, or left out, as SHEET's
+HIDDEN says. True when records are left for another sheet."
   (incf (rowpaint-sheet-sheets sheet))
   (setf (rowpaint-sheet-rows sheet) 0)
-  (flet ((row (cells)
-           (funcall function cells (incf (rowpaint-sheet-rows sheet)))
+  (flet ((row (cells &optional hidden)
+           (funcall function cells (incf (rowpaint-sheet-rows sheet)) hidden)
            (when (or (zerop (mod (rowpaint-sheet-rows sheet) 1000))
                      (>= (incf (rowpaint-sheet-held sheet) (if cells (length (the string (first (first cells)))) 0))
                          *rowpaint-piece-characters*))
@@ -281,10 +297,14 @@ another sheet."
     (when (rowpaint-sheet-heading sheet)
       (row (rowpaint-sheet-heading sheet)))
     (loop while (rowpaint-sheet-rows-left sheet)
-          do (let ((cells (rowpaint-next-record sheet)))
+          do (let* ((start (rowpaint-sheet-at sheet))
+                    (cells (rowpaint-next-record sheet))
+                    (hidden (and cells (rowpaint-record-hidden-p sheet start (rowpaint-sheet-at sheet)))))
                (unless cells (return))
-               (incf (rowpaint-sheet-records sheet))
-               (row cells)))
+               (when hidden (incf (rowpaint-sheet-hidden-rows sheet)))
+               (unless (and hidden (eq (rowpaint-sheet-hidden sheet) :leave))
+                 (incf (rowpaint-sheet-records sheet))
+                 (row cells hidden))))
     (< (rowpaint-sheet-at sheet) (rope-octet-length (rowpaint-sheet-rope sheet)))))
 
 ;;; Office Open XML (.xlsx)
@@ -363,8 +383,8 @@ when records are left for another."
     (write-string *rowpaint-xml-head* out)
     (write-string "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>" out)
     (prog1 (rowpaint-sheet-each-row sheet out put
-                                    (lambda (cells row)
-                                      (format out "<row r=\"~d\">" row)
+                                    (lambda (cells row hidden)
+                                      (format out "<row r=\"~d\"~:[~; hidden=\"1\"~]>" row hidden)
                                       (loop for cell in cells for column from 0
                                             do (write-rowpaint-xlsx-cell out sheet column cell row))
                                       (write-string "</row>" out)))
@@ -550,9 +570,12 @@ as many as its records need, in one spreadsheet."
             *rowpaint-xml-head* *rowpaint-ods-names* (rowpaint-ods-text-styles sheet))
     (loop do (format out "<table:table table:name=\"Sheet~d\"><table:table-column/>" (1+ (rowpaint-sheet-sheets sheet)))
           while (prog1 (rowpaint-sheet-each-row sheet out put
-                                                (lambda (cells row)
+                                                (lambda (cells row hidden)
                                                   (declare (ignore row))
-                                                  (write-string "<table:table-row>" out)
+                                                  (write-string (if hidden
+                                                                    "<table:table-row table:visibility=\"collapse\">"
+                                                                    "<table:table-row>")
+                                                                out)
                                                   (dolist (cell cells) (write-rowpaint-ods-cell out sheet cell))
                                                   (write-string "</table:table-row>" out)))
                   (write-string "</table:table>" out)))
@@ -601,9 +624,13 @@ them, and its manifest."
 (defun rowpaint-sheet-words (sheet)
   "What was written of SHEET, in words, for after the file's name."
   (let ((columns (rowpaint-sheet-columns-cut sheet)) (cells (rowpaint-sheet-cells-cut sheet))
-        (colours (rowpaint-sheet-colours-cut sheet)) (records (rowpaint-sheet-records-cut sheet)))
-    (format nil "~:d record~:p in ~:d sheet~:p~@[, ~a~]~@[, ~a~]~@[, ~a~]~@[, ~a~]"
+        (colours (rowpaint-sheet-colours-cut sheet)) (records (rowpaint-sheet-records-cut sheet))
+        (hidden (rowpaint-sheet-hidden-rows sheet)))
+    (format nil "~:d record~:p in ~:d sheet~:p~@[, ~a~]~@[, ~a~]~@[, ~a~]~@[, ~a~]~@[, ~a~]"
             (rowpaint-sheet-records sheet) (rowpaint-sheet-sheets sheet)
+            (and (plusp hidden)
+                 (format nil "~:d hidden record~:p ~:[marked hidden~;left out~]" hidden
+                         (eq (rowpaint-sheet-hidden sheet) :leave)))
             (and (plusp records)
                  (format nil "~:d record~:p cut at ~a" records (octets-words *rowpaint-record-most*)))
             (and (plusp columns)
@@ -618,17 +645,28 @@ them, and its manifest."
 :ODS, into a file asked for in the minibuffer (beside the file at first, as
 *COPY-OUT-DIRECTORY* says), in the background, never over a file nor in a
 directory set as evidence (COPY-OUT-LATER). The text and the colours are
-taken as they are when it is given."
+taken as they are when it is given. When the buffer hides some of its lines
+\(FOLDS-NOW: search filters, folds), it is asked first whether the records
+hidden are written, marked hidden in the sheet, or left out; a record shown
+in part counts as shown."
   (if (not (typep (buffer-major-mode buffer) 'csv-mode))
       (message "~a is no CSV or TSV file: nothing written" (buffer-name buffer))
       (rowpaint-when-ready
        buffer
        (lambda (state)
-         (let ((sheet (make-rowpaint-sheet kind (buffer-text buffer) (csv-delimiter buffer)
-                                           (rowpaint-runs-snapshot (rowpaint-state-colours state))
-                                           (list-header-p buffer)))
-               (type (if (eq kind :xlsx) "xlsx" "ods")))
+         (let* ((sheet (make-rowpaint-sheet kind (buffer-text buffer) (csv-delimiter buffer)
+                                            (rowpaint-runs-snapshot (rowpaint-state-colours state))
+                                            (list-header-p buffer)))
+                (type (if (eq kind :xlsx) "xlsx" "ods"))
+                (folds (folds-now buffer)))
            (setf (rowpaint-sheet-at sheet) (rowpaint-sheet-start sheet))
+           (when folds
+             (setf (rowpaint-sheet-folds sheet) folds
+                   (rowpaint-sheet-hidden sheet)
+                   (if (rowpaint-y-or-n-p "Export the hidden rows?"
+                                          "y writes them, marked hidden in the sheet; n leaves them out.")
+                       :mark
+                       :leave)))
            (copy-out-directory-later
             (rowpaint-state-path state)
             (lambda (directory)

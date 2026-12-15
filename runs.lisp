@@ -17,8 +17,11 @@
 ;;; new roots that share every chunk and every part of the tree it did not
 ;;; touch; a reader takes the roots once and needs no lock.
 
-(defconstant +rowpaint-chunk-runs+ 256
-  "The most runs one chunk of a file's colours holds.")
+(declaim (type fixnum *rowpaint-chunk-runs*))
+
+(defparameter *rowpaint-chunk-runs* 64
+  "The most runs one chunk of a file's colours holds. Not a constant, so that a
+newer package loads over an older one in the same editor.")
 
 (defconstant +rowpaint-line-columns+ (expt 2 31)
   "How many lines may hold painted text, and how many columns of a line: a
@@ -175,6 +178,24 @@ chunks or NIL counted alike. Complexity: O(log chunks)."
         ((null right) left)
         (t (multiple-value-bind (rest chunk base) (rowpaint-tree-split-last left)
              (rowpaint-tree-join rest chunk base right)))))
+
+(defun rowpaint-tree-replace (tree index chunk base delta)
+  "TREE, a tree of chunks, with CHUNK, counted from BASE, in place of its
+chunk INDEX (from 0), and every chunk after that moved on by DELTA, all
+counted as TREE's parent counts. Its shape is kept: a node or two is made for
+each level down to that chunk, and nothing else. Complexity: O(log chunks)."
+  (declare (type fixnum index base delta))
+  (let* ((shift (rowpaint-node-shift tree)) (base (- base shift))
+         (left (rowpaint-node-left tree)) (right (rowpaint-node-right tree)) (size (rowpaint-tree-size left)))
+    (declare (type fixnum shift size))
+    (flet ((node (left right chunk base)
+             (%make-rowpaint-node left right chunk base shift (rowpaint-node-height tree) (rowpaint-node-size tree))))
+      (cond ((< index size)
+             (node (rowpaint-tree-replace left index chunk base delta) (rowpaint-tree-shifted right delta)
+                   (rowpaint-node-chunk tree) (+ delta (rowpaint-node-base tree))))
+            ((= index size) (node left (rowpaint-tree-shifted right delta) chunk base))
+            (t (node left (rowpaint-tree-replace right (- index size 1) chunk base delta)
+                     (rowpaint-node-chunk tree) (rowpaint-node-base tree)))))))
 
 (defun rowpaint-tree-slice (tree start end)
   "The tree of the chunks of TREE, a tree of chunks, from index START below
@@ -546,7 +567,7 @@ O(chunks) for the chunks not met, which are shared."
          ;; yet put in a chunk
          (parts (make-array 16 :adjustable t :fill-pointer 0))
          (dropped '())
-         (pending (make-array (* 6 +rowpaint-chunk-runs+) :adjustable t :fill-pointer 0))
+         (pending (make-array (* 6 *rowpaint-chunk-runs*) :adjustable t :fill-pointer 0))
          (changes '()) (count 0) (deltas (make-hash-table :test 'equal)) (given (make-hash-table :test 'equal)))
     (labels ((last-part ()
                (and (plusp (length parts)) (aref parts (1- (length parts)))))
@@ -584,7 +605,7 @@ O(chunks) for the chunks not met, which are shared."
                             (equal pair (svref chunk (- (length chunk) 1))))))))
              (flush ()
                ;; the pending runs as chunks of their own, split evenly
-               (let* ((runs (floor (length pending) 3)) (made (ceiling runs +rowpaint-chunk-runs+)))
+               (let* ((runs (floor (length pending) 3)) (made (ceiling runs *rowpaint-chunk-runs*)))
                  (dotimes (part made)
                    (vector-push-extend (subseq pending (* 3 (floor (* part runs) made))
                                                (* 3 (floor (* (1+ part) runs) made)))
@@ -601,11 +622,11 @@ O(chunks) for the chunks not met, which are shared."
                                    (vector-push-extend (+ base (svref chunk (1+ at))) pending)
                                    (vector-push-extend (svref chunk (+ at 2)) pending))))
                       (setf (aref pending (- (length pending) 2)) last))
-                     (t (when (= (length pending) (* 6 +rowpaint-chunk-runs+))
+                     (t (when (= (length pending) (* 6 *rowpaint-chunk-runs*))
                           ;; one full chunk made, so that what is left pending can still be split evenly
-                          (vector-push-extend (subseq pending 0 (* 3 +rowpaint-chunk-runs+)) parts)
-                          (replace pending pending :start2 (* 3 +rowpaint-chunk-runs+))
-                          (setf (fill-pointer pending) (* 3 +rowpaint-chunk-runs+)))
+                          (vector-push-extend (subseq pending 0 (* 3 *rowpaint-chunk-runs*)) parts)
+                          (replace pending pending :start2 (* 3 *rowpaint-chunk-runs*))
+                          (setf (fill-pointer pending) (* 3 *rowpaint-chunk-runs*)))
                         (vector-push-extend first pending)
                         (vector-push-extend last pending)
                         (vector-push-extend pair pending))))
@@ -677,7 +698,7 @@ O(chunks) for the chunks not met, which are shared."
                ;; chunk INDEX, which no range meets: shared, or its runs put after a few pending runs or the run they
                ;; join, so that chunks stay at least a quarter full and the next chunk is shared again
                (multiple-value-bind (chunk base) (rowpaint-tree-nth tree index)
-                 (if (or (< 0 (length pending) (* 3 (floor +rowpaint-chunk-runs+ 4)))
+                 (if (or (< 0 (length pending) (* 3 (floor *rowpaint-chunk-runs* 4)))
                          (last-put-joins-p base (svref chunk 2)))
                      (progn (each-run-of #'put chunk base) (flush) (push chunk dropped))
                      (progn (flush) (share index (1+ index)))))))
@@ -769,7 +790,9 @@ SKIP, when given, is called with K and the FIRST and LAST of one run left by
 the edits after K, and may give three values: where it is once edit K and
 some before it have moved it, and the edit to go on from; NIL when it cannot.
 The edits are followed in one pass over the chunks they meet, the chunks
-between them shared, each stretch moved on by one shift in the tree.
+between them shared, each stretch moved on by one shift in the tree; when
+they meet one chunk and make one in its place, as a key typed does, the tree
+is copied only on the way down to it (ROWPAINT-TREE-REPLACE).
 Complexity: O(edits + log chunks for each stretch of chunks met or shared +
 the runs of the chunks met times the edits before each that meet it, which
 SKIP may take at once), and O(pairs) when the count of lines or runs in a
@@ -781,8 +804,13 @@ pair changes."
          (shifts (make-array (1+ n) :element-type 'fixnum :initial-element 0))
          (index 0) (parts '()) (made #()) (filled 0) (first-edit 0) (last-edit -1)
          (changed nil) (painted-deltas nil) (run-deltas nil)
-         (runs (rowpaint-runs-root-runs root)) (pieces (rowpaint-runs-root-pieces root)))
-    (declare (type fixnum count index filled first-edit last-edit runs) (type simple-vector made))
+         (runs (rowpaint-runs-root-runs root)) (pieces (rowpaint-runs-root-pieces root))
+         ;; while ONE-CHUNK: the index of the one chunk met so far (-1 before it), the chunk made for it and what it
+         ;; counts from, and the shift of what comes after it, so that the new tree is the old one with that chunk
+         ;; put in its place
+         (one-chunk t) (met -1) (met-chunk nil) (met-base 0) (after-shift 0) (after-seen nil))
+    (declare (type fixnum count index filled first-edit last-edit runs met met-base after-shift)
+             (type simple-vector made))
     ;; SHIFTS's K: how far the edits before edit K move what comes after them
     (dotimes (k n)
       (setf (aref shifts (1+ k)) (+ (aref shifts k) (aref deltas k))))
@@ -796,6 +824,12 @@ pair changes."
                (when pieces
                  (incf (gethash pair (or run-deltas (setf run-deltas (make-hash-table :test 'equal))) 0)
                        run-count)))
+             (part-tree (part)
+               ;; PART of the new root as a tree: a slice (START END SHIFT) of ROOT's chunks made when asked for
+               (if (consp part)
+                   (destructuring-bind (start end shift) part
+                     (rowpaint-tree-shifted (rowpaint-tree-slice tree start end) shift))
+                   part))
              (make-room (more)
                ;; room in MADE for MORE slots
                (when (> (+ filled more) (length made))
@@ -813,14 +847,27 @@ pair changes."
              (put (first last pair)
                ;; a run of the new root, joined to the one before it when they touch in one pair
                (when (and (zerop filled) parts)
-                 (multiple-value-bind (chunk base) (rowpaint-tree-last (first parts))
+                 (multiple-value-bind (chunk base)
+                     (let ((part (first parts)))
+                       (if (consp part)
+                           ;; a slice not made yet: its last chunk read from ROOT's tree
+                           (multiple-value-bind (chunk base) (rowpaint-tree-nth tree (1- (second part)))
+                             (values chunk (+ base (third part))))
+                           (rowpaint-tree-last part)))
                    (let ((end (length chunk)))
                      (when (and (= first (+ base (svref chunk (- end 2)) 1)) (equal pair (svref chunk (1- end))))
                        ;; the chunk put last ends in a run this one joins: taken back
-                       (multiple-value-bind (front chunk base) (rowpaint-tree-split-last (pop parts))
-                         (when front
-                           (push front parts))
-                         (gather chunk base))))))
+                       (setf one-chunk nil)
+                       (let ((part (pop parts)))
+                         (if (consp part)
+                             (destructuring-bind (start end shift) part
+                               (when (< start (1- end))
+                                 (push (list start (1- end) shift) parts))
+                               (gather chunk base))
+                             (multiple-value-bind (front chunk base) (rowpaint-tree-split-last part)
+                               (when front
+                                 (push front parts))
+                               (gather chunk base))))))))
                (if (and (plusp filled) (= first (1+ (the fixnum (svref made (- filled 2)))))
                         (equal pair (svref made (1- filled))))
                    (progn (setf (svref made (- filled 2)) last)
@@ -868,13 +915,16 @@ pair changes."
              (flush ()
                ;; the runs in MADE put in chunks of about equal size, none past +ROWPAINT-CHUNK-RUNS+: MADE itself
                ;; when it is one chunk filled to its end, as when the runs of one chunk only moved
-               (let* ((runs-made (floor filled 3)) (count-made (ceiling runs-made +rowpaint-chunk-runs+)))
+               (let* ((runs-made (floor filled 3)) (count-made (ceiling runs-made *rowpaint-chunk-runs*)))
                  (dotimes (part count-made)
                    (let* ((chunk (if (and (= count-made 1) (= filled (length made)))
                                      (shiftf made #())
                                      (subseq made (* 3 (floor (* part runs-made) count-made))
                                              (* 3 (floor (* (1+ part) runs-made) count-made)))))
                           (base (svref chunk 0)))
+                     (if (or met-chunk (> count-made 1))
+                         (setf one-chunk nil)
+                         (setf met-chunk chunk met-base base))
                      (push (rowpaint-tree-node nil (rowpaint-chunk-from chunk) base nil) parts)))
                  (setf filled 0))))
       (loop while (< index count)
@@ -884,11 +934,12 @@ pair changes."
                               (<= (aref froms first-edit) (+ base (svref chunk (- (length chunk) 2)))))
                          ;; runs made not yet a quarter of a chunk, or ending in one its first run joins
                          (and (plusp filled)
-                              (or (< filled (* 3 (floor +rowpaint-chunk-runs+ 4)))
+                              (or (< filled (* 3 (floor *rowpaint-chunk-runs* 4)))
                                   (and (= (+ base (aref shifts first-edit))
                                           (1+ (the fixnum (svref made (- filled 2)))))
                                        (equal (svref chunk 2) (svref made (1- filled)))))))
-                     (progn (incf index)
+                     (progn (if (minusp met) (setf met index) (setf one-chunk nil))
+                            (incf index)
                             (make-room (length chunk))
                             (loop for at from 0 below (length chunk) by 3
                                   do (follow (+ base (svref chunk at)) (+ base (svref chunk (+ at 1)))
@@ -901,15 +952,19 @@ pair changes."
                        (flush)
                        (unless (zerop shift)
                          (setf changed t))
-                       (push (rowpaint-tree-shifted (rowpaint-tree-slice tree index to) shift) parts)
+                       (cond ((minusp met) (unless (zerop shift) (setf one-chunk nil)))
+                             ((not after-seen) (setf after-shift shift after-seen t))
+                             (t (setf one-chunk nil)))
+                       (push (list index to shift) parts)
                        (setf index to)))))
-      (flush))
-    (unless changed
-      (return-from rowpaint-root-follow root))
-    (let ((tree-now nil))
-      (dolist (part (nreverse parts))
-        (setf tree-now (rowpaint-tree-concatenate tree-now part)))
-      (make-rowpaint-runs-root tree-now
+      (flush)
+      (unless changed
+        (return-from rowpaint-root-follow root))
+      (make-rowpaint-runs-root (if (and one-chunk met-chunk)
+                                   (rowpaint-tree-replace tree met met-chunk met-base after-shift)
+                                   (let ((tree-now nil))
+                                     (dolist (part (nreverse parts) tree-now)
+                                       (setf tree-now (rowpaint-tree-concatenate tree-now (part-tree part))))))
                                (+ (rowpaint-runs-root-painted root)
                                   (if painted-deltas
                                       (loop for change being the hash-values of painted-deltas sum change)

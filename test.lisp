@@ -2670,10 +2670,10 @@ words, or NIL when nothing is."
           for chunk across chunks
           for index from 0
           do (cond ((zerop (length chunk)) (return-from rowpaint-test-runs-problem "an empty chunk"))
-                   ((> (length chunk) (* 3 rowpaint::+rowpaint-chunk-runs+))
+                   ((> (length chunk) (* 3 rowpaint::*rowpaint-chunk-runs*))
                     (return-from rowpaint-test-runs-problem "a chunk past its size"))
                    ((and (< (1+ index) (length chunks))
-                         (< (length chunk) (* 3 (floor rowpaint::+rowpaint-chunk-runs+ 4))))
+                         (< (length chunk) (* 3 (floor rowpaint::*rowpaint-chunk-runs* 4))))
                     (return-from rowpaint-test-runs-problem (format nil "chunk ~d under a quarter full" index)))
                    ((/= 0 (svref chunk 0)) (return-from rowpaint-test-runs-problem "a chunk's first line wrong"))))
     (rowpaint::map-rowpaint-runs
@@ -2711,6 +2711,97 @@ words, or NIL when nothing is."
              "a count of runs by pair wrong")
             ((/= (rowpaint::rowpaint-runs-count colours text) (loop for n being the hash-values of pieces sum n))
              "the count of runs wrong")))))
+
+(defun rowpaint-test-tree-list (tree)
+  "The chunks of TREE, a tree of chunks, in order, as a list of (CHUNK . BASE), each base as TREE's parent counts."
+  (let ((chunks '()))
+    (rowpaint::rowpaint-tree-walk (lambda (chunk base) (push (cons chunk base) chunks) nil) tree)
+    (nreverse chunks)))
+
+(define-test (rowpaint tree-of-chunks-agrees-with-a-list)
+  ;; random joins, splits, slices, shifts and chunks put in place leave every tree balanced, its heights and sizes
+  ;; right, and its chunks and what they count from as a plain list of them does; each chunk is found by its index
+  ;; and by a place in it
+  (let ((*random-state* (sb-ext:seed-random-state 1414)) (made 0) (checked 0))
+    (labels ((chunk ()
+               (vector 0 0 (incf made)))
+             (model-of (count)
+               ;; COUNT chunks counted from places in order, 10 apart
+               (loop for k below count collect (cons (chunk) (* 10 k))))
+             (tree-of (model)
+               (rowpaint::rowpaint-tree-build (coerce (mapcar #'car model) 'simple-vector)
+                                              (coerce (mapcar #'cdr model) 'simple-vector)))
+             (shifted (model delta)
+               (mapcar (lambda (each) (cons (car each) (+ delta (cdr each)))) model))
+             (problem (tree model)
+               (incf checked)
+               (or (rowpaint-test-tree-problem tree)
+                   (unless (= (rowpaint::rowpaint-tree-size tree) (length model)) "the size wrong")
+                   (let ((have (rowpaint-test-tree-list tree)))
+                     (unless (and (= (length have) (length model))
+                                  (every (lambda (a b) (and (eq (car a) (car b)) (= (cdr a) (cdr b)))) have model))
+                       (format nil "chunks from ~s, not ~s" (mapcar #'cdr have) (mapcar #'cdr model))))
+                   (loop for (chunk . base) in model
+                         for index from 0
+                         unless (multiple-value-bind (found found-base) (rowpaint::rowpaint-tree-nth tree index)
+                                  (and (eq found chunk) (= found-base base)))
+                           return (format nil "chunk ~d not found by its index" index)
+                         unless (= index (rowpaint::rowpaint-tree-index-at tree (+ base 5)))
+                           return (format nil "chunk ~d not found by a place in it" index)))))
+      (dotimes (step 3000)
+        (let* ((model (model-of (random 60))) (tree (tree-of model)) (count (length model))
+               (index (random (1+ count))) (delta (- (random 1003) 2)) (wrong nil))
+          (flet ((check (tree model label)
+                   (let ((problem (problem tree model)))
+                     (when (and problem (not wrong))
+                       (setf wrong (format nil "~a: ~a" label problem))))))
+            (case (random 5)
+              (0 (multiple-value-bind (left right) (rowpaint::rowpaint-tree-split tree index)
+                   (check left (subseq model 0 index) "split, before")
+                   (check right (subseq model index) "split, after")
+                   (check (rowpaint::rowpaint-tree-concatenate left right) model "joined again")))
+              (1 (let* ((end (+ index (random (1+ (- count index)))))
+                        (slice (rowpaint::rowpaint-tree-slice tree index end)))
+                   (check slice (subseq model index end) "slice")
+                   (check (rowpaint::rowpaint-tree-shifted slice delta) (shifted (subseq model index end) delta)
+                          "slice shifted")))
+              (2 (let* ((other (model-of (random 200))) (other-tree (tree-of other)) (chunk (chunk))
+                        (end (* 10 count)) (other-end (* 10 (length other))))
+                   ;; trees of any heights joined around one chunk, what follows moved past what comes before
+                   (check (rowpaint::rowpaint-tree-join tree chunk end
+                                                        (rowpaint::rowpaint-tree-shifted other-tree (+ end 10)))
+                          (append model (list (cons chunk end)) (shifted other (+ end 10)))
+                          "joined, the left lower")
+                   (check (rowpaint::rowpaint-tree-join other-tree chunk other-end
+                                                        (rowpaint::rowpaint-tree-shifted tree (+ other-end 10)))
+                          (append other (list (cons chunk other-end)) (shifted model (+ other-end 10)))
+                          "joined, the right lower")))
+              (3 (when (< index count)
+                   (let ((chunk (chunk)) (base (+ (cdr (nth index model)) (random 2))))
+                     (check (rowpaint::rowpaint-tree-replace tree index chunk base delta)
+                            (append (subseq model 0 index) (list (cons chunk base))
+                                    (shifted (subseq model (1+ index)) delta))
+                            "a chunk put in place"))))
+              (4 (when (plusp count)
+                   (multiple-value-bind (rest last base) (rowpaint::rowpaint-tree-split-last tree)
+                     (check rest (butlast model) "all but the last")
+                     (unless (and (eq last (car (car (last model)))) (= base (cdr (car (last model)))))
+                       (setf wrong "the last chunk split off wrong")))
+                   (multiple-value-bind (last base) (rowpaint::rowpaint-tree-last tree)
+                     (unless (and (eq last (car (car (last model)))) (= base (cdr (car (last model)))))
+                       (setf wrong "the last chunk wrong"))))))
+            ;; a tree whose nodes count from shifts of their own, taken apart and joined the same way
+            (when (> count 1)
+              (let* ((at (random count))
+                     (moved (rowpaint::rowpaint-tree-replace tree at (chunk) (cdr (nth at model)) delta))
+                     (moved-model (rowpaint-test-tree-list moved)))
+                (multiple-value-bind (left right) (rowpaint::rowpaint-tree-split moved index)
+                  (check left (subseq moved-model 0 index) "a moved tree split, before")
+                  (check (rowpaint::rowpaint-tree-concatenate left right) moved-model "a moved tree joined again"))))
+            (when wrong
+              (true nil "step ~d: ~a" step wrong)
+              (return)))))
+      (true (> checked 6000) "~d trees checked" checked))))
 
 (define-test (rowpaint runs-agree-with-a-table)
   ;; random paints, clears and recolours of ranges give the colours a plain table of lines gives, the runs sorted,
@@ -2853,9 +2944,9 @@ FOLLOW-EDITS tells one; true when they changed."
           (rowpaint::rowpaint-follow-edits colours taken))
         (let ((made (round (- (sb-ext:get-bytes-consed) before) 200)))
           (format t "~&rowpaint line end typed among 100,000 runs: ~:d octets~%" made)
-          ;; the chunk met made again and a few nodes come to about 9 KB; three chunks gathered and cut again
-          ;; came to 28 KB
-          (true (< made 12000) "~:d octets made for a line end typed" made)))
+          ;; the chunk met made again and the nodes down to it come to about 3 KB; chunks of 256 runs and the tree
+          ;; split and joined around them came to 9 KB, three chunks gathered and cut again to 28 KB
+          (true (< made 5000) "~:d octets made for a line end typed" made)))
       (rowpaint::rowpaint-follow-edits colours line-end)
       (is equal '("#ff0000" . nil) (rowpaint::rowpaint-colours-at colours 199999) "the last run moved on a line")
       (is eq nil (rowpaint-test-runs-problem colours nil)))))
@@ -2879,14 +2970,46 @@ FOLLOW-EDITS tells one; true when they changed."
         (rowpaint::rowpaint-follow-edits colours taken))
       (let ((made (round (- (sb-ext:get-bytes-consed) before) 200)))
         (format t "~&rowpaint character typed before a piece among 50,000: ~:d octets~%" made)
-        ;; the chunk met made again and a few nodes come to about 10 KB; three chunks gathered and cut again
-        ;; came to 42 KB
-        (true (< made 14000) "~:d octets made" made)))
+        ;; the chunk met made again and the nodes down to it come to about 3.5 KB; chunks of 256 runs and the
+        ;; tree split and joined around them came to 8 KB, three chunks gathered and cut again to 42 KB
+        (true (< made 6000) "~:d octets made" made)))
     (rowpaint::rowpaint-follow-edits colours typed)
     (rowpaint::rowpaint-follow-edits colours typed)
     (is equal '(((100001 7) (100001 11))) (mapcar (lambda (piece) (list (first piece) (second piece)))
                                                   (remove 100001 (rowpaint-test-pieces colours)
                                                           :key #'caar :test-not #'=)))))
+
+(define-test (rowpaint line-end-among-runs-and-pieces-at-small-cost)
+  ;; 100,000 runs of lines and 50,000 pieces of text: a line end typed in line 1000 (from 0) and taken away again moves
+  ;; every run and piece after it, and makes for each store one small chunk and the nodes down to it
+  (let ((colours (rowpaint::make-rowpaint-colours))
+        (line-end (coerce '(1000 3 1000 3 1 0) '(simple-array fixnum (*))))
+        (taken (coerce '(1000 3 1001 0 0 0) '(simple-array fixnum (*)))))
+    (rowpaint::rowpaint-set-runs colours (coerce (loop for n below 100000 collect (cons (* 2 n) (* 2 n))) 'vector)
+                                 (coerce (loop for n below 100000 collect (if (evenp n) '("#ff0000") '("#00ff00")))
+                                         'vector))
+    (rowpaint::rowpaint-change-runs colours '() (constantly '("#0000ff" . nil))
+                                    (loop for line from 1 below 200000 by 4
+                                          collect (cons (rowpaint::rowpaint-position line 5)
+                                                        (rowpaint::rowpaint-position line 9))))
+    (rowpaint::rowpaint-follow-edits colours line-end)
+    (rowpaint::rowpaint-follow-edits colours taken)
+    (let ((before (sb-ext:get-bytes-consed)))
+      (dotimes (n 100)
+        (rowpaint::rowpaint-follow-edits colours line-end)
+        (rowpaint::rowpaint-follow-edits colours taken))
+      (let ((made (round (- (sb-ext:get-bytes-consed) before) 200)))
+        (format t "~&rowpaint line end typed among 100,000 runs and 50,000 pieces: ~:d octets~%" made)
+        ;; a chunk of 64 runs made again in each store and the nodes down to it come to about 6 KB; chunks of 256
+        ;; runs and the tree split and joined around them came to 17 KB
+        (true (< made 9000) "~:d octets made for a line end typed" made)))
+    (rowpaint::rowpaint-follow-edits colours line-end)
+    (is equal '("#00ff00") (rowpaint::rowpaint-colours-at colours 1003) "the run of line 1002 (from 0) moved on a line")
+    (is equal '(((1002 5) (1002 9))) (mapcar (lambda (piece) (list (first piece) (second piece)))
+                                             (remove 1002 (rowpaint-test-pieces colours) :key #'caar :test-not #'=))
+        "the piece of line 1001 (from 0) moved on a line")
+    (is eq nil (rowpaint-test-runs-problem colours nil))
+    (is eq nil (rowpaint-test-runs-problem colours nil t))))
 
 (defun rowpaint-test-follow-model (model edit)
   "MODEL, a vector of the pair of each line from 0, as EDIT (ROWPAINT-TEST-FOLLOW) leaves it, by the rule a line
@@ -3767,14 +3890,18 @@ RUN-KEYS-IN-TURNS runs with KEYS."
 
 ;;; Spreadsheets
 
-(defun rowpaint-test-sheet (kind text journal &key (header t))
+(defun rowpaint-test-sheet (kind text journal &key (header t) folds hidden)
   "The parts of the spreadsheet of KIND (:XLSX or :ODS) written from TEXT, a
 CSV, painted as the JOURNAL's lines say: an alist of each part's name and its
-text, and the ROWPAINT-SHEET."
+text, and the ROWPAINT-SHEET. FOLDS and HIDDEN, when given, are what the
+buffer hid (FOLDS-NOW) and what is done with the records it hid
+\(ROWPAINT-SHEET)."
   (let* ((sheet (rowpaint::make-rowpaint-sheet kind (tuatara:make-rope text) 44 (rowpaint::rowpaint-replay journal)
                                                header))
          (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
-    (setf (rowpaint::rowpaint-sheet-at sheet) (rowpaint::rowpaint-sheet-start sheet))
+    (setf (rowpaint::rowpaint-sheet-at sheet) (rowpaint::rowpaint-sheet-start sheet)
+          (rowpaint::rowpaint-sheet-folds sheet) folds
+          (rowpaint::rowpaint-sheet-hidden sheet) hidden)
     (tuatara:zip-write (if (eq kind :xlsx)
                            (rowpaint::rowpaint-xlsx-entries sheet)
                            (rowpaint::rowpaint-ods-entries sheet))
@@ -3872,6 +3999,146 @@ text, and the ROWPAINT-SHEET."
         (true (search ">9<" third)))
       (true (search ">long</t>" (rowpaint-test-part parts "xl/worksheets/sheet2.xml")))
       (true (search "Sheet3" (rowpaint-test-part parts "xl/workbook.xml"))))))
+
+(defparameter *rowpaint-test-hidden-csv* (format nil "a,b~%1,2~%3,\"x~%y\"~%5,6~%7,8~%")
+  "A CSV of a header and four records, the second over two lines.")
+
+(defun rowpaint-test-hidden-folds (directory &optional (hide (lambda (buffer)
+                                                                (tuatara:add-search-filter buffer "^[37],"
+                                                                                           :hide t))))
+  "What a buffer of *ROWPAINT-TEST-HIDDEN-CSV*, a file in DIRECTORY, hides
+\(FOLDS-NOW) once HIDE, a function of the buffer, hid some of it; as it
+stands, records 3 and 7 hidden by a search filter."
+  (let ((buffer (tuatara.io:visit-file (rowpaint-test-file directory "hidden.csv" *rowpaint-test-hidden-csv*))))
+    (unwind-protect (tuatara.command:with-buffer-current (buffer)
+                      (funcall hide buffer)
+                      (tuatara:folds-now buffer))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (rowpaint hidden-lines-from-the-filters)
+  ;; the lines core's filters hide, a record over two lines whole; the header and the others shown
+  (with-rowpaint-test (dir)
+    (let ((folds (rowpaint-test-hidden-folds dir)) (text *rowpaint-test-hidden-csv*))
+      (is equal '("3,\"x" "y\"" "7,8")
+          (loop for line in (uiop:split-string text :separator '(#\Newline))
+                for at = 0 then (+ at 1 (length previous))
+                for previous = line
+                when (and (plusp (length line)) (tuatara:folds-hide-line-p folds at)) collect line))
+      (let ((plain (tuatara.io:visit-file (rowpaint-test-file dir "plain.csv" text))))
+        (false (tuatara:folds-now plain) "nothing hidden: nothing to walk")
+        (tuatara.buffer:kill-buffer plain)))))
+
+(define-test (rowpaint sheets-mark-or-leave-hidden-rows)
+  ;; records hidden in the buffer written marked hidden, a record over two lines as one, or left out
+  (with-rowpaint-test (dir)
+    (let ((folds (rowpaint-test-hidden-folds dir)))
+      (multiple-value-bind (parts sheet)
+          (rowpaint-test-sheet :xlsx *rowpaint-test-hidden-csv* '() :folds folds :hidden :mark)
+        (let ((rows (rowpaint-test-part parts "xl/worksheets/sheet1.xml")))
+          (true (search "<row r=\"1\"><c r=\"A1\"" rows))
+          (true (search "<row r=\"2\"><c r=\"A2\"" rows))
+          (true (search "<row r=\"3\" hidden=\"1\"><c r=\"A3\"" rows))
+          (true (search "<row r=\"4\"><c r=\"A4\"" rows))
+          (true (search "<row r=\"5\" hidden=\"1\"><c r=\"A5\"" rows))
+          (is string= "4 records in 1 sheet, 2 hidden records marked hidden"
+              (rowpaint::rowpaint-sheet-words sheet))))
+      (multiple-value-bind (parts sheet)
+          (rowpaint-test-sheet :xlsx *rowpaint-test-hidden-csv* '() :folds folds :hidden :leave)
+        (let ((rows (rowpaint-test-part parts "xl/worksheets/sheet1.xml")))
+          (false (search "hidden=" rows))
+          (false (search ">3<" rows))
+          (false (search ">7<" rows))
+          (true (search "<row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">5<" rows))
+          (is string= "2 records in 1 sheet, 2 hidden records left out" (rowpaint::rowpaint-sheet-words sheet))))
+      (let ((content (rowpaint-test-part (rowpaint-test-sheet :ods *rowpaint-test-hidden-csv* '()
+                                                              :folds folds :hidden :mark)
+                                         "content.xml")))
+        (is = 2 (loop with from = 0
+                      for at = (search "<table:table-row table:visibility=\"collapse\">" content :start2 from)
+                      while at count t do (setf from (1+ at))))
+        (true (search (concatenate 'string "<table:table-row table:visibility=\"collapse\">"
+                                   "<table:table-cell office:value-type=\"string\"><text:p>3")
+                      content)))
+      (let ((content (rowpaint-test-part (rowpaint-test-sheet :ods *rowpaint-test-hidden-csv* '()
+                                                              :folds folds :hidden :leave)
+                                         "content.xml")))
+        (false (search "collapse" content))
+        (false (search "<text:p>7</text:p>" content)))))
+  ;; nothing hidden: no row marked, nothing said
+  (multiple-value-bind (parts sheet) (rowpaint-test-sheet :xlsx *rowpaint-test-hidden-csv* '())
+    (false (search "hidden=" (rowpaint-test-part parts "xl/worksheets/sheet1.xml")))
+    (is string= "4 records in 1 sheet" (rowpaint::rowpaint-sheet-words sheet))))
+
+(define-test (rowpaint sheets-write-a-record-shown-in-part)
+  ;; a fold hiding the second line of the record over two lines leaves it shown, one hiding both lines hidden
+  (with-rowpaint-test (dir)
+    (let* ((text *rowpaint-test-hidden-csv*)
+           (second (search "y\"" text)) (record (search "3," text)))
+      (flet ((rows (from to)
+               (rowpaint-test-part (rowpaint-test-sheet
+                                    :xlsx text '() :hidden :mark
+                                    :folds (rowpaint-test-hidden-folds
+                                            dir (lambda (buffer) (tuatara.display::fold-region buffer from to))))
+                                   "xl/worksheets/sheet1.xml")))
+        (let ((part (rows (1- second) (+ second 2))))
+          (false (search "hidden=" part) "~a" part))
+        (let ((whole (rows (1- record) (+ second 2))))
+          (true (search "<row r=\"3\" hidden=\"1\">" whole) "~a" whole)
+          (is = 2 (length (cl-ppcre:all-matches "hidden=" whole)) "one row: ~a" whole))))))
+
+(defun rowpaint-test-exported-rows (directory answer)
+  "The rows of the .xlsx written from *ROWPAINT-TEST-HIDDEN-CSV*, a file in
+DIRECTORY, by \\[rowpaint-export-xlsx] while a search filter hides records 3
+and 7, \"Export the hidden rows?\" answered by ANSWER, \"y\" or \"n\"; and
+what was said."
+  (let* ((path (rowpaint-test-file directory "exported.csv" *rowpaint-test-hidden-csv*))
+         (out (concatenate 'string (namestring directory) (format nil "exported-~a.xlsx" answer))))
+    (sb-int:encapsulate 'tuatara:read-native-path 'answer (lambda (function prompt &rest arguments)
+                                                            (declare (ignore function prompt arguments))
+                                                            out))
+    (unwind-protect
+         (multiple-value-bind (state said)
+             (rowpaint-test-keys path (list (format nil "M-x ~a RET ~a" (rimu-typed "rowpaint-export-xlsx") answer)
+                                            (lambda () (rowpaint-test-settle (lambda () (probe-file out)))))
+                                 :before (lambda (buffer) (tuatara:add-search-filter buffer "^[37]," :hide t)))
+           (declare (ignore state))
+           (let ((octets (alexandria:read-file-into-byte-vector out)))
+             (values (tuatara:octets-string
+                      (tuatara.io:zip-entry-octets octets (find "xl/worksheets/sheet1.xml"
+                                                                (tuatara.io:zip-entries octets)
+                                                                :key (lambda (entry) (getf entry :name))
+                                                                :test #'string=)))
+                     said)))
+      (sb-int:unencapsulate 'tuatara:read-native-path 'answer))))
+
+(define-test (rowpaint export-asks-about-hidden-rows)
+  ;; a filtered buffer exported: y writes the hidden records marked hidden, n leaves them out
+  (with-rowpaint-test (dir)
+    (multiple-value-bind (rows said) (rowpaint-test-exported-rows dir "y")
+      (true (search "<row r=\"3\" hidden=\"1\">" rows) "~a" rows)
+      (true (search "2 hidden records marked hidden" said) "~a" said))
+    (multiple-value-bind (rows said) (rowpaint-test-exported-rows dir "n")
+      (false (search "hidden=" rows) "~a" rows)
+      (false (search ">7<" rows))
+      (true (search "2 hidden records left out" said) "~a" said))))
+
+(define-test (rowpaint question-after-summing-wants-a-fresh-key)
+  ;; a question asked once the file is summed, after its command, is answered only by a key pressed after it
+  (with-rowpaint-test (dir)
+    (let* ((path (rowpaint-test-file dir "f/fresh.log"))
+           (buffer (tuatara.io:visit-file path))
+           (state (rowpaint::rowpaint-current-state buffer))
+           (later :not-run) (at-once :not-run))
+      (rowpaint-test-settle (lambda () (member (rowpaint::rowpaint-state-status state) '(:idle :ready :none))))
+      (tuatara.command:with-buffer-current (buffer)
+        (rowpaint::rowpaint-when-ready buffer (lambda (state) (declare (ignore state))
+                                                (setf later rowpaint::*rowpaint-asked-later*)))
+        (rowpaint-test-settle (lambda () (eq :ready (rowpaint::rowpaint-state-status state))))
+        (rowpaint::rowpaint-when-ready buffer (lambda (state) (declare (ignore state))
+                                                (setf at-once rowpaint::*rowpaint-asked-later*))))
+      (is eq t later)
+      (is eq nil at-once)
+      (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (rowpaint xlsx-text-read-back-as-written)
   ;; Excel reads _xHHHH_ in a string as a character: one in the field kept by _x005F_ before it, and a character
@@ -3981,7 +4248,7 @@ it."
                   44 (rowpaint::make-rowpaint-colours) nil)))
       (rowpaint::rowpaint-sheet-each-row sheet (make-string-output-stream)
                                          (lambda (text) (declare (ignore text)) (incf puts))
-                                         (lambda (cells row) (declare (ignore cells row))))
+                                         (lambda (cells row hidden) (declare (ignore cells row hidden))))
       (is = 2 puts "after the second row and after the fourth")
       (is = 1 (rowpaint::rowpaint-sheet-records-cut sheet))
       (true (search "1 record cut at" (rowpaint::rowpaint-sheet-words sheet))))))
@@ -4035,3 +4302,27 @@ it."
     (let ((small (seconds 3000)) (large (seconds 12000)))
       (format t "~&rowpaint styles of 3,000 pairs ~,3fs, of 12,000 ~,3fs~%" small large)
       (true (< large (* 8 (max small 1/1000))) "~,3fs for 12,000 pairs, ~,3fs for 3,000" large small))))
+
+(defparameter *rowpaint-test-runs-file* (tuatara-user:package-file "runs.lisp")
+  "The path of the package's runs.lisp, where the tests read how it defines the size of a chunk.")
+
+(define-test (rowpaint chunk-size-loads-over-an-older-value)
+  ;; the size of a chunk changed between versions: a package loaded over the older one, in an editor that was
+  ;; not restarted, must not stop on the old value
+  (let* ((*package* (find-package :rowpaint))
+         (*read-eval* nil)
+         (form (with-open-file (in *rowpaint-test-runs-file* :external-format :utf-8)
+                 (loop for form = (read in nil nil)
+                       while form
+                       when (and (consp form) (symbolp (second form))
+                                 (search "ROWPAINT-CHUNK-RUNS" (symbol-name (second form))))
+                         return form)))
+         (name (second form))
+         (value (symbol-value name)))
+    (true form "the definition of the size of a chunk is in runs.lisp")
+    (unwind-protect
+         (progn
+           (eval (list (first form) name (1+ value)))
+           (eval form)
+           (is = value (symbol-value name)))
+      (eval form))))

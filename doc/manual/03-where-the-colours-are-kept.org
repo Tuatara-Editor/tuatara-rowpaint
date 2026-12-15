@@ -120,6 +120,13 @@ line feed is no part of it. A carriage return alone outside quotes ends a
 record, as it does in the CSV mode, but not the editor's line: the record
 after it takes the colours of that same line.
 
+When the buffer hides some of its records, by a search filter such as
+~C-x / H~ or by a fold, it first asks =Export the hidden rows?=. With ~y~ they
+are written and marked hidden, so that LibreOffice and Excel open the sheet
+with those rows hidden; with ~n~ they are left out as if they were not there.
+A record over several lines that the buffer shows any line of counts as
+shown. The message says how many hidden records were marked or left out.
+
 It asks where in the minibuffer, offering the file's own directory first, as
 =*copy-out-directory*= says, and writes in the background, a piece at a time.
 It never writes over a file, and never in a directory set as evidence. A file

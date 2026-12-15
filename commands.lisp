@@ -51,6 +51,10 @@ before."
              (later "Still summing"))
             (t state)))))
 
+(defvar *rowpaint-asked-later* nil
+  "True while a function ROWPAINT-WHEN-READY was given runs once the file's
+colours are read, after the command that gave it ended.")
+
 (defun rowpaint-when-ready (buffer function)
   "Call FUNCTION with BUFFER's ROWPAINT-STATE once its colours may be changed:
 at once when they may; once the file is summed and its colours read, when
@@ -67,9 +71,16 @@ changed meanwhile."
                          ((not (eql version (buffer-version buffer)))
                           (message "rowpaint: nothing done to ~a, changed while it was summed"
                                    (rowpaint-file-name state)))
-                         (t (funcall function state)))))))
+                         (t (let ((*rowpaint-asked-later* t)) (funcall function state))))))))
     (when state
       (funcall function state))))
+
+(defun rowpaint-y-or-n-p (prompt details)
+  "Ask PROMPT, answered by y or n (Y-OR-N-P*), with DETAILS beside it: true
+for y. Asked once the file's colours are read, after the command asking it
+ended (ROWPAINT-WHEN-READY), only a key pressed once it is shown answers it,
+so that keys typed meanwhile do not."
+  (y-or-n-p* prompt :fresh *rowpaint-asked-later* :details details))
 
 (defmacro rowpaint-with-ready-state ((buffer state &optional acted) &body body)
   "Run BODY with BUFFER bound to the buffer at hand and STATE to its
@@ -579,11 +590,11 @@ and the echo area says how much."
            (pending (or (rowpaint-state-busy state) (rowpaint-state-waiting state))))
       (cond ((and (not (rowpaint-painted-p colours)) (not pending))
              (message "No line of ~a is painted" (rowpaint-file-name state)))
-            ((y-or-n-p* (if pending
-                            "Clear the colours of every painted line and text?"
-                            (format nil "Clear the colours of ~a?" (rowpaint-changed-words count text t)))
-                        :details (format nil "Of ~a~:[~;, once the changes asked before are made~]."
-                                         (rowpaint-file-name state) pending))
+            ((rowpaint-y-or-n-p (if pending
+                                    "Clear the colours of every painted line and text?"
+                                    (format nil "Clear the colours of ~a?" (rowpaint-changed-words count text t)))
+                                (format nil "Of ~a~:[~;, once the changes asked before are made~]."
+                                        (rowpaint-file-name state) pending))
              (rowpaint-change buffer state :all (constantly nil)
                               :then (lambda (count pairs text-count)
                                       (declare (ignore pairs))
