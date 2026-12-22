@@ -330,6 +330,16 @@ them (ROWPAINT-SAMPLE-RANGES): what was found before it was drawn again is
 forgotten. Complexity: O(1)."
   (setf (buffer-local manager 'rowpaint-samples) (make-hash-table)))
 
+(defun rowpaint-manager-pair (manager where digit)
+  "The pair (FG . BG) DIGIT paints with in the section WHERE of MANAGER, the
+rowpaint manager: :HERE for the file at hand, else the sum of a file whose
+colours are kept; NIL when it has none. Complexity: O(1)."
+  (if (eq where :here)
+      (let ((state (rowpaint-manager-state manager)))
+        (and state (rowpaint-pair state digit)))
+      (let ((set (rowpaint-manager-file-set manager where)))
+        (and set (rowpaint-pairs-pair (rowpaint-file-set-pairs set) digit)))))
+
 (defun rowpaint-row-sample (manager at)
   "The sample of a pair in the row of MANAGER, the rowpaint manager, that
 starts at AT, as (START END FG BG), the pair it shows painted on its text from
@@ -337,11 +347,7 @@ START below END; NIL when the row shows none. Complexity: O(the row)."
   (let ((entry (list-entry-at manager at)))
     (when (and (consp entry) (eq (first entry) :member))
       (destructuring-bind (where digit) (second entry)
-        (let ((pair (if (eq where :here)
-                        (let ((state (rowpaint-manager-state manager)))
-                          (and state (rowpaint-pair state digit)))
-                        (let ((set (rowpaint-manager-file-set manager where)))
-                          (and set (rowpaint-pairs-pair (rowpaint-file-set-pairs set) digit)))))
+        (let ((pair (rowpaint-manager-pair manager where digit))
               (column (search *rowpaint-sample* (buffer-line-text manager at))))
           (when (and pair column)
             (list (+ at column) (+ at column (length *rowpaint-sample*)) (car pair) (cdr pair))))))))
@@ -559,14 +565,17 @@ that no change of another session is lost meanwhile; its lines painted in a
 pair before painted in it after (ROWPAINT-GIVE-PAIRS). Colours still in a
 journal of the first kind alone are written into the journal of runs first,
 and that journal deleted after when no line was added to it since it was read
-\(ROWPAINT-OLD-JOURNAL-SAME-P). Said, and MANAGER drawn again."
+\(ROWPAINT-OLD-JOURNAL-SAME-P). Said also when MANAGER was killed meanwhile,
+and MANAGER drawn again while it is there; quitting Tuatara asks before it
+stops one under way. The next change waiting runs once this one ends."
   (let ((sum (rowpaint-file-set-sum set)) (name (rowpaint-file-set-name set))
         (path (rowpaint-file-set-path set)) (size (rowpaint-file-set-size set)))
     (rowpaint-kept-in-turn
      sum
      (lambda ()
+       ;; a job of no buffer, so that the change is made and said also when MANAGER is killed meanwhile
        (work-later
-        manager "changing the pairs of a file"
+        nil "changing the pairs of a file"
         (lambda ()
           (let ((now '()) (count 0) (carried nil))
             (if (state-journal-change
@@ -587,13 +596,13 @@ and that journal deleted after when no line was added to it since it was read
         (lambda (said)
           (destructuring-bind (words carried) said
             (when carried
-              (forget-state-journal (rowpaint-old-journal-path sum) manager (lambda (gone) (declare (ignore gone)))))
-            (rowpaint-kept-done sum)
+              (forget-state-journal (rowpaint-old-journal-path sum) nil (lambda (gone) (declare (ignore gone)))))
             (when (live-buffer-p manager) (rowpaint-manager-start manager))
             (message "~a" words)))
-        :failed (lambda (why)
-                  (rowpaint-kept-done sum)
-                  (message "rowpaint: ~a" why)))))))
+        :failed (lambda (why) (message "rowpaint: ~a" why))
+        ;; also when the manager was killed meanwhile, so that the changes asked after it still run
+        :finally (lambda () (rowpaint-kept-done sum))
+        :at-exit :stop)))))
 
 (defun rowpaint-manager-change (manager keys own-for)
   "Change the pairs KEYS names in MANAGER (ROWPAINT-MANAGER-KEYS): OWN-FOR, a
@@ -749,11 +758,7 @@ pairs of one digit differ, or a marked digit has no pair."
   (let ((pairs (make-hash-table)))
     (block marked
       (loop for (where digit) in (rowpaint-manager-marked manager)
-            do (let* ((pair (if (eq where :here)
-                                (let ((state (rowpaint-manager-state manager)))
-                                  (and state (rowpaint-pair state digit)))
-                                (let ((set (rowpaint-manager-file-set manager where)))
-                                  (and set (rowpaint-pairs-pair (rowpaint-file-set-pairs set) digit)))))
+            do (let* ((pair (rowpaint-manager-pair manager where digit))
                       (had (gethash digit pairs)))
                  (cond ((null pair)
                         (message "Pair ~d marked has no colours: nothing written" digit)
@@ -771,16 +776,13 @@ the minibuffer (ROWPAINT-MANAGER-MARKED-PAIRS, ROWPAINT-PAIRS-TEXT)."
   (let ((pairs (rowpaint-manager-marked-pairs manager)))
     (when pairs
       (let ((state (rowpaint-manager-state manager)))
-        (copy-out-directory-later
-         (and state (rowpaint-state-path state))
-         (lambda (directory)
-           (let ((path (read-native-path (format nil "Write ~:d pair~:p into: " (hash-table-count pairs))
-                                         :kind :any :writing t :initial (path-join directory "pairs.rowpaint"))))
-             (if (null path)
-                 (message "No file named: nothing written")
-                 (copy-out-later manager path (lambda () (rowpaint-pairs-text pairs))
-                                 :then (lambda (words) (message "Pairs: ~a" words))))))
-         :buffer manager)))))
+        (rowpaint-ask-where-to-write
+         manager (and state (rowpaint-state-path state))
+         (format nil "Write ~:d pair~:p into: " (hash-table-count pairs)) "pairs.rowpaint"
+         "The pairs marked, in a file of pairs alone, which reading colours in gives any file as its own."
+         (lambda (path)
+           (copy-out-later manager path (lambda () (rowpaint-pairs-text pairs))
+                           :then (lambda (words) (message "Pairs: ~a" words)))))))))
 
 (define-command rowpaint-manager-export (:cursors :once)
   "Write the pairs marked into a file of pairs alone, which \\[rowpaint-import]
@@ -794,19 +796,15 @@ them. The file is asked for in the minibuffer."
           (let ((known (and (plusp (length (rowpaint-file-set-path set))) (rowpaint-file-set-path set)))
                 (manager (current-buffer))
                 (sum (rowpaint-file-set-sum set)) (name (rowpaint-file-set-name set)))
-            (copy-out-directory-later
-             known
-             (lambda (directory)
-               (let ((path (read-native-path "Write the colours into: " :kind :any :writing t
-                                             :initial (path-join directory (format nil "~a.rowpaint" name)))))
-                 (if (null path)
-                     (message "No file named: nothing written")
-                     (rowpaint-copy-out manager path known
-                                        (lambda ()
-                                          (multiple-value-bind (colours bad pairs) (rowpaint-replay-kept sum)
-                                            (declare (ignore bad))
-                                            (rowpaint-file-text colours sum name pairs)))))))
-             :buffer manager))))))
+            (rowpaint-ask-where-to-write
+             manager known "Write the colours into: " (format nil "~a.rowpaint" name)
+             (format nil "The colours of ~a." name)
+             (lambda (path)
+               (rowpaint-copy-out manager path known
+                                  (lambda ()
+                                    (multiple-value-bind (colours bad pairs) (rowpaint-replay-kept sum)
+                                      (declare (ignore bad))
+                                      (rowpaint-file-text colours sum name pairs)))))))))))
 
 (define-command rowpaint-manager-forget (:cursors :once)
   "Forget the colours of the file the current line is in, after asking: its

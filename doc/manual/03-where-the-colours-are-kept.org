@@ -16,10 +16,9 @@ shorter now and then, with one line for each pair of colours, however many
 lines and pieces of text it paints: half a million lines painted alike are one
 short line.
 
-Colours kept by an earlier version are in a file named by the sum alone. The
-first time such a file is needed its colours are read, written into the new
-kind of file in the background, and the old file is deleted. Nothing is lost,
-and the old file is not read again.
+A file of colours named by the sum alone, the kind kept before the =.2=, is
+still read: its colours are written into a =.2= file in the background and the
+old file deleted, nothing lost.
 
 Painting writes there and nowhere else. While a buffer has changes not saved
 nothing is written; when you save it, its colours are written under the sum of
@@ -46,7 +45,10 @@ and ~rowpaint-import~ (~C-c i~ in the manager) gives its pairs to the file.
 Nor can such a file hide a line. A pair of colours from it whose text and ground
 stand less than 3:1 apart, such as dark grey on dark grey, keeps its ground, and
 its text is drawn in your theme's text or ground colour, whichever reads better
-on it, as the terminal draws a program's unreadable text. When you change theme,
+on it, as the terminal draws a program's unreadable text. Painted text that
+leaves a colour out is drawn in that of its line, so it is judged on each
+painted line under it too; where it is under 3:1 there it is given the colours
+it left out, your theme's ground when it had none. When you change theme,
 the colours of the file beside the file are read again and judged against the
 new one, until you paint. The echo area says where the colours came from, how
 many lines they paint and how many pairs were made readable; ~C-c P l~ and the
@@ -64,12 +66,12 @@ shown exactly as written.
 =rowpaint-export= (~C-c e~ in the manager, or ~M-x~) writes the colours into a
 file of their own. It asks where in the minibuffer each time, and offers the
 file's own directory first, as =NAME.rowpaint= beside the file, where it is read
-as the file's colours when the state directory has none. Where
-=*copy-out-directory*= names another place (=:downloads= or a directory), that
-is offered instead. For a file in an evidence directory
-(=*evidence-directories*=) it offers your download directory, or what
-=*copy-out-evidence-directory*= says. A name already taken gets =(2)= and so on,
-and nothing is written over, with one exception: when the name is
+as the file's colours when the state directory has none. Where nothing may be
+written beside the file, or it is in an evidence directory
+(=*evidence-directories*=), it offers the place =*copy-out-directory*= names
+instead: your home directory as standard, =:downloads= for your download
+directory, or a directory of your own. A name already taken gets =(2)= and so
+on, and nothing is written over, with one exception: when the name is
 =NAME.rowpaint= beside the file and one is there, it asks =Replace NAME.rowpaint
 beside the file?=. ~y~ writes it over whole, the old or the new and never half;
 ~n~ writes nothing. To share updated colours, export again beside the file and
@@ -98,8 +100,9 @@ file's buffer use ~M-x rowpaint-export-xlsx~ for an Excel workbook or
 the file's line, ~C-c E~ opens the menu =Spreadsheet=: ~x~ for =.xlsx=, ~o~ for
 =.ods=. A file that is not open is opened first.
 
-Every field is written as text, as the editor reads it. A painted line's pair is
-on every cell of its row; a record over several lines takes the pair of the
+Every field is written as text, exactly as written in the file, spaces at its
+ends kept, as the CSV mode reads it. A painted line's pair
+is on every cell of its row; a record over several lines takes the pair of the
 first of them that is painted. Of painted text, the ground is on its whole cell
 and the text colour on its own characters. Past 1,048,576 rows the rows go on in
 another sheet, with the header at the top of each. Fields past column 16,384 are
@@ -117,8 +120,8 @@ character, is written in =.xlsx= as =_xHHHH_=, which Excel reads back as that
 character, and in =.ods= as the replacement character U+FFFD. A carriage
 return inside a quoted field is a line end in both, and one just before a
 line feed is no part of it. A carriage return alone outside quotes ends a
-record, as it does in the CSV mode, but not the editor's line: the record
-after it takes the colours of that same line.
+record, as it does in the CSV mode, and a line, as it does in the editor: the
+record after it takes the colours of the next line.
 
 When the buffer hides some of its records, by a search filter such as
 ~C-x / H~ or by a fold, it first asks =Export the hidden rows?=. With ~y~ they
@@ -127,8 +130,9 @@ with those rows hidden; with ~n~ they are left out as if they were not there.
 A record over several lines that the buffer shows any line of counts as
 shown. The message says how many hidden records were marked or left out.
 
-It asks where in the minibuffer, offering the file's own directory first, as
-=*copy-out-directory*= says, and writes in the background, a piece at a time.
+It asks where in the minibuffer, offering the file's own directory first, or
+the place =*copy-out-directory*= names where nothing may be written there, and
+writes in the background, a piece at a time.
 It never writes over a file, and never in a directory set as evidence. A file
 on another machine is written there.
 
@@ -154,6 +158,9 @@ a list of runs and spans joined by commas:
 - A span is text, from a line and column to a line and column, =12:4-12:10=:
   its first character and its last, both painted. A span that crosses lines,
   =300:3-301:4=, paints the text alone and never the ground past a line end.
+  The column 2,147,483,648 stands for the end of its line: =10:3-12:2147483648=
+  paints from column 3 of line 10 to the end of line 12, as painted text over
+  several lines is written once part of it is cleared.
 
 Lines and columns are counted from 1, the first line and the first character,
 whatever Tuatara is set to show. A column counts characters: a tab is one,
@@ -164,8 +171,7 @@ file a numbered pair of its own (chapter 4); ~=~ and the digit alone takes it
 away.
 
 A file of colours with the heading =# tuatara-rowpaint 1=, one line for each
-painted line, is read as well. A line that
-names a line past 100,000,000,000, a line or column of a span past
-2,147,483,647, or runs out of order, makes no sense, and is passed over and
-counted. Text past line or column 2,147,483,647 of your own file cannot be
-painted.
+painted line, is read as well. A line that names a line past 100,000,000,000,
+a line or column of a span past 2,147,483,648, or runs out of order, makes no
+sense, and is passed over and counted. Text on a line past 2,147,483,648, or
+past column 2,147,483,647 of a line, of your own file cannot be painted.

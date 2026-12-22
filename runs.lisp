@@ -8,7 +8,7 @@
 ;;; one number (ROWPAINT-POSITION). Each holds runs FIRST..LAST painted in one
 ;;; pair (FG . BG), in order, apart, and joined when two touch with the same
 ;;; pair, so that a span of text across a million lines is one run. The runs
-;;; sit in chunks of at most +ROWPAINT-CHUNK-RUNS+, each but the last at least
+;;; sit in chunks of at most *ROWPAINT-CHUNK-RUNS*, each but the last at least
 ;;; a quarter full, each a simple vector of FIRST LAST PAIR triples counted
 ;;; from the chunk's own first line or place. The chunks sit in a balanced
 ;;; tree (ROWPAINT-NODE) whose every node counts what is under it from a
@@ -314,6 +314,12 @@ with TEXT true how many pieces of painted text, a piece being text painted
 alike however many lines it covers. Complexity: O(1)."
   (rowpaint-runs-root-runs (rowpaint-root colours text)))
 
+(defun rowpaint-runs-total (colours)
+  "How many runs of lines painted alike and pieces of painted text COLOURS, a
+file's colours, holds together: the work of going through all of them.
+Complexity: O(1)."
+  (+ (rowpaint-runs-count colours) (rowpaint-runs-count colours t)))
+
 (defun rowpaint-pair-counts (colours &optional text)
   "A table from each pair (FG . BG) COLOURS, a file's colours, paints lines in
 to how many lines it paints, or with TEXT true from each pair it paints text in
@@ -414,8 +420,9 @@ of lines meeting LINES, a vector of ranges (FIRST . LAST) of lines from 0 in
 order or :ALL, in its pair; and each piece of painted text meeting those lines
 or PIECES, a vector of (FIRST . LAST), places (ROWPAINT-POSITION), in its pair
 with a colour it leaves out taken from the line under it, and as it is where
-no line under it is painted. Complexity: O((LINES + PIECES) log runs + runs
-met, of lines and of text, + the runs of lines under each piece met)."
+no line under it is painted, on the lines of LINES and PIECES alone.
+Complexity: O((LINES + PIECES) log runs + runs met, of lines and of text, +
+the runs of lines under the part of each piece met)."
   (let ((seen (make-hash-table :test 'equal)) (pairs '()))
     (labels ((note (fg bg)
                (when (or fg bg)
@@ -437,7 +444,9 @@ met, of lines and of text, + the runs of lines under each piece met)."
                  (when (<= next to)
                    (note (car pair) (cdr pair)))))
              (text (from to)
-               (map-rowpaint-runs #'piece colours :from from :to to :text t)))
+               ;; each piece judged within FROM and TO alone, so that one over many lines is walked once a range
+               (map-rowpaint-runs (lambda (first last pair) (piece (max first from) (min last to) pair))
+                                  colours :from from :to to :text t)))
       (if (eq lines :all)
           (progn (map-rowpaint-runs #'line-run colours)
                  (text 0 most-positive-fixnum))
@@ -630,10 +639,6 @@ O(chunks) for the chunks not met, which are shared."
                         (vector-push-extend first pending)
                         (vector-push-extend last pending)
                         (vector-push-extend pair pending))))
-             (each-run (function index)
-               ;; FUNCTION called with each run of ROOT's chunk INDEX, its lines or places as they are
-               (multiple-value-bind (chunk base) (rowpaint-tree-nth tree index)
-                 (each-run-of function chunk base)))
              (each-run-of (function chunk base)
                (loop for at from 0 below (length chunk) by 3
                      do (funcall function (+ base (svref chunk at)) (+ base (svref chunk (1+ at)))
@@ -765,17 +770,6 @@ O(chunks) for the chunks not met, which are shared."
 
 ;;; Following edits of the text
 
-(defun rowpaint-tree-last (tree)
-  "The last chunk of TREE, a tree of chunks, and the line or place it counts
-from, as two values, counted as TREE's parent counts. Makes nothing.
-Complexity: O(log chunks)."
-  (let ((frame 0) (node tree))
-    (declare (type fixnum frame))
-    (loop (let ((here (+ frame (rowpaint-node-shift node))))
-            (if (rowpaint-node-right node)
-                (setf node (rowpaint-node-right node) frame here)
-                (return (values (rowpaint-node-chunk node) (+ here (rowpaint-node-base node)))))))))
-
 (defun rowpaint-root-follow (root froms tos deltas transform &optional skip)
   "ROOT, a store of a file's colours (ROWPAINT-RUNS-ROOT), as the edits of
 one change of the text leave it. Edit K (from 0) meets the lines or places
@@ -853,7 +847,7 @@ pair changes."
                            ;; a slice not made yet: its last chunk read from ROOT's tree
                            (multiple-value-bind (chunk base) (rowpaint-tree-nth tree (1- (second part)))
                              (values chunk (+ base (third part))))
-                           (rowpaint-tree-last part)))
+                           (rowpaint-tree-nth part (1- (rowpaint-tree-size part)))))
                    (let ((end (length chunk)))
                      (when (and (= first (+ base (svref chunk (- end 2)) 1)) (equal pair (svref chunk (1- end))))
                        ;; the chunk put last ends in a run this one joins: taken back
@@ -913,7 +907,7 @@ pair changes."
                                         do (note pair (1+ (- new-last new-first)) 1)
                                            (put (+ new-first shift) (+ new-last shift) pair))))))))
              (flush ()
-               ;; the runs in MADE put in chunks of about equal size, none past +ROWPAINT-CHUNK-RUNS+: MADE itself
+               ;; the runs in MADE put in chunks of about equal size, none past *ROWPAINT-CHUNK-RUNS*: MADE itself
                ;; when it is one chunk filled to its end, as when the runs of one chunk only moved
                (let* ((runs-made (floor filled 3)) (count-made (ceiling runs-made *rowpaint-chunk-runs*)))
                  (dotimes (part count-made)

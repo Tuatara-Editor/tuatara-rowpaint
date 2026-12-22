@@ -133,14 +133,23 @@ one typed before them moves it on, and one typed just after them stays
 unpainted. Text deleted inside painted text narrows it, and painted text all
 deleted is gone.
 
+A few changes cannot be followed line by line: one that replaces more than 64
+MiB at once, one made while a large file's lines are still being counted, and
+an edit beside octets that are not UTF-8. Then the colours are set aside rather
+than drawn on lines they were not painted on, and the echo area says so. They
+are shown again once you undo back to the text you saved, or revert the
+buffer; what you painted since it was saved is gone. Saving the text as it is
+keeps no colours for it, while those kept for the file as it was stay.
+
 You can paint and clear while the buffer has changes you have not saved. The
-colours are held until you save; then the new file is summed in the
-background and its colours kept under its sum, the letter =P= lit meanwhile.
-The colours kept for the file as it was stay, so an older copy of it still
-shows its own. Undo back to the text you saved and the colours kept for that
-text are shown again, with what you painted or cleared since laid over them,
-and kept for that text. Revert
-the buffer and the colours kept for the file are shown again; what you painted
-since is then gone. Copying the colours out and reading a file of colours in
-name the file by its sum, so they wait until you have saved: the echo area
-says so.
+colours are held until you save; then the new file is summed in the background
+and its colours kept under its sum, the letter =P= lit meanwhile. The colours
+kept for the file as it was stay, so an older copy of it still shows its own.
+Undo back to the text you saved and the colours kept for that text are shown
+again, with what you painted or cleared since laid over them, and kept for that
+text. Revert the buffer and the colours kept for the file are shown again; what
+you painted since is then gone. Copying the colours out and reading a file of
+colours in name the file by its sum, so they wait until you have saved and the
+new sum is made: the echo area says so. When the file saved cannot be summed, as
+when another program changed it at once, the echo area says so, and so does each
+command that would keep colours, until you read it again or save a change.

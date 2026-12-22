@@ -29,13 +29,15 @@ mode.")
 colours and under selections and search matches, have colours from beside a
 file judged again when a theme is put in force, have the colours of a file
 saved changed kept under its new sum, have the manager drawn again before a
-frame when a frame changed the colours, and bind the package's keys
-under C-c P in fundamental-mode's keymap, which every mode takes its keys
-from, and the list of painted lines' keys."
+frame when a frame changed the colours, have colours set aside for a change
+that could not be followed said, and bind the package's keys under C-c P in
+fundamental-mode's keymap, which every mode takes its keys from, and the list
+of painted lines' keys."
   (add-highlight-function 'rowpaint-highlights :lasting)
   (add-theme-function 'rowpaint-theme-put-in-force)
   (pushnew 'rowpaint-saved *after-save-functions*)
   (pushnew 'rowpaint-manager-tick *tick-functions*)
+  (pushnew 'rowpaint-say-set-aside *tick-functions*)
   (define-keys (mode-keymap 'fundamental-mode) *rowpaint-keys*)
   (label-keys (mode-keymap 'fundamental-mode) '(("C-c P" "rowpaint")))
   (entry-list-keys 'rowpaint-list-mode "the list of painted lines (\\[rowpaint-list])")

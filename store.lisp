@@ -501,10 +501,9 @@ Complexity: O(runs + spans) for each call."
   "The journal's lines giving each pair of PAIRS, the file's own pairs by
 digit, then one line for each pair COLOURS, a file's colours, paints lines or
 text in, naming all its runs and spans, as a function giving them
-\(ROWPAINT-RUNS-JOURNAL):
-the colours and pairs as they are now; the function may be called on another
-thread. Two values: the function and how many lines it gives. Complexity:
-O(runs)."
+\(ROWPAINT-RUNS-JOURNAL): the colours and pairs as they are now; the function
+may be called on another thread. Two values: the function and how many lines
+it gives. Complexity: O(runs)."
   (let ((own (loop for digit from 1 to 9
                    for pair = (and pairs (gethash digit pairs))
                    when pair collect (rowpaint-pair-line digit (car pair) (cdr pair))))
@@ -710,18 +709,27 @@ ground stand less than *ROWPAINT-LEAST-CONTRAST* apart, a colour left out
 taken as the window's (THEME, (FG . BG), as ROWPAINT-THEME-COLOURS gave it on
 the editor's thread), is made readable: its ground kept, its text drawn in
 THEME's text or ground colour, whichever reads better on it
-\(READABLE-TEXT-COLOUR), as the terminal draws a program's unreadable text;
-no face is looked at, so a job's thread may call it. Each pair is worked out
-once, however many lines it paints. How many pairs were made readable, and
-true as a second value when the colours were rounded. Complexity: O(the
-pairs + runs)."
+\(READABLE-TEXT-COLOUR), as the terminal draws a program's unreadable text.
+Painted text that leaves a colour out is drawn in that of the line under it:
+it is judged on each painted line under it too, and where it reads under
+*ROWPAINT-LEAST-CONTRAST* on one it is given the colours it left out, its
+ground THEME's when it had none, its text made readable on its ground; when
+THEME has no ground either, it is left as it is and not counted. No
+face is looked at, so a job's thread may call it. Each pair is worked out
+once, however many lines it paints. How many pairs and pieces were made
+readable, and true as a second value when the colours were rounded.
+Complexity: O(the pairs + runs + the runs of lines under each piece leaving
+a colour out)."
   (let ((made 0)
         (text (car theme))
         (paper (cdr theme))
         (over (rowpaint-colours-over-p colours pairs *rowpaint-outside-colours-most*))
         (rounded (make-hash-table :test 'equal))
         (shown (make-hash-table :test 'equal)))
-    (labels ((round-colour (colour)
+    (labels ((readable-p (fg bg)
+               (let ((ratio (and fg bg (contrast-ratio fg bg))))
+                 (not (and ratio (< ratio *rowpaint-least-contrast*)))))
+             (round-colour (colour)
                (if (and colour over)
                    (or (gethash colour rounded) (setf (gethash colour rounded) (rowpaint-round-colour colour)))
                    colour))
@@ -729,16 +737,43 @@ pairs + runs)."
                ;; the pair as it is shown
                (let* ((colours (if over (cons (round-colour (car colours)) (round-colour (cdr colours))) colours))
                       (fg (or (car colours) text)) (bg (or (cdr colours) paper))
-                      (ratio (and fg bg (contrast-ratio fg bg)))
-                      (readable (and ratio (< ratio *rowpaint-least-contrast*) bg
-                                     (colour-hex (readable-text-colour bg text paper)))))
+                      (readable (and (not (readable-p fg bg)) bg (colour-hex (readable-text-colour bg text paper)))))
                  (cond (readable (incf made) (cons readable (cdr colours)))
-                       (t colours)))))
+                       (t colours))))
+             (own (pair)
+               ;; the colours a piece left out given, so that no line under it changes how it reads
+               (let ((fg (or (car pair) text)) (bg (or (cdr pair) paper)))
+                 (cons (if (or (null bg) (readable-p fg bg)) fg (colour-hex (readable-text-colour bg text paper)))
+                       bg)))
+             (unreadable-p (first last pair)
+               ;; true when the piece reads under the least contrast on a painted line under it
+               (map-rowpaint-runs (lambda (line-first line-last line-pair)
+                                    (declare (ignore line-first line-last))
+                                    (unless (readable-p (or (car pair) (car line-pair) text)
+                                                        (or (cdr pair) (cdr line-pair) paper))
+                                      (return-from unreadable-p t)))
+                                  colours :from (rowpaint-line-column first) :to (rowpaint-line-column last))
+               nil))
       (dolist (pair (rowpaint-pairs-painted colours))
         (setf (gethash pair shown) (mend pair)))
       (rowpaint-change-runs colours :all (lambda (had) (values (gethash had shown had))))
       (loop for (digit . pair) in (loop for k being the hash-keys of pairs using (hash-value v) collect (cons k v))
-            do (setf (gethash digit pairs) (mend pair))))
+            do (setf (gethash digit pairs) (mend pair)))
+      (let ((places '()) (owns '()))
+        (map-rowpaint-runs (lambda (first last pair)
+                             (when (and (or (null (car pair)) (null (cdr pair))) (unreadable-p first last pair))
+                               ;; with no ground in the theme either, nothing is known to make it read on
+                               (let ((own (own pair)))
+                                 (unless (equal own pair)
+                                   (push (cons first last) places)
+                                   (push own owns)))))
+                           colours :text t)
+        (when places
+          (let ((owns (coerce (nreverse owns) 'simple-vector)))
+            (incf made (length owns))
+            (rowpaint-change-ranges colours #() (lambda (had index) (declare (ignore index)) had)
+                                    (coerce (nreverse places) 'simple-vector)
+                                    (lambda (had index) (declare (ignore had)) (svref owns index)))))))
     (values made over)))
 
 (defun rowpaint-beside-note (path note fields)

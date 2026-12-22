@@ -3,21 +3,21 @@
 ;;;;
 ;;;; The first time a window shows a buffer whose text is a file's own octets,
 ;;;; rowpaint looks, in the background, whether the file can have colours: a
-;;;; journal of colours naming this path and size, a sum of it made already
-;;;; this session, or a file of colours beside it, when the file is no larger
-;;;; than *rowpaint-beside-sum-most*. Only then is it summed without asking
-;;;; (the mode line's P sign lit meanwhile), and its colours read, in the
-;;;; background too; any other file is summed on the first rowpaint command.
-;;;; Until then no colours are shown. Each frame then looks up each line in
-;;;; sight once in the runs of lines painted alike (ROWPAINT-COLOURS-AT), and
-;;;; paints a painted line with one face for its text colour and one for its
-;;;; ground (COLOUR-FACE), carried to the window's edge; painted text over
-;;;; that, its ground to the end of the text alone. The colours follow the
-;;;; edits of the buffer (FOLLOW-EDITS), held in memory while it has changes
-;;;; not saved; once it is saved they are kept under the sum of the file as it
-;;;; is then, in the background. Undoing back to the text saved shows the
-;;;; colours kept for it, or, when lines were painted or cleared since, the
-;;;; colours as they followed the undoing, kept then. Nothing here touches the file system on the
+;;;; journal of colours naming this path and size, a sum of it made already this
+;;;; session, or a file of colours beside it, when the file is no larger than
+;;;; *rowpaint-beside-sum-most*. Only then is it summed without asking (the mode
+;;;; line's P sign lit meanwhile), and its colours read, in the background too;
+;;;; any other file is summed on the first rowpaint command. Until then no
+;;;; colours are shown. Each frame then looks up each line in sight once in the
+;;;; runs of lines painted alike (ROWPAINT-COLOURS-AT), and paints a painted
+;;;; line with one face for its text colour and one for its ground
+;;;; (COLOUR-FACE), carried to the window's edge; painted text over that, its
+;;;; ground to the end of the text alone. The colours follow the edits of the
+;;;; buffer (FOLLOW-EDITS), held in memory while it has changes not saved; once
+;;;; it is saved they are kept under the sum of the file as it is then, in the
+;;;; background. Undoing back to the text saved shows the colours kept for it,
+;;;; or, when lines were painted or cleared since, the colours as they followed
+;;;; the undoing, kept then. Nothing here touches the file system on the
 ;;;; editor's thread.
 
 (in-package #:rowpaint)
@@ -29,7 +29,8 @@
 since, has the file looked at again.")
   (status :looking :documentation "Where ROWPAINT-STATE has got: :LOOKING whether to sum the file, :IDLE till a
 command asks, :SUMMING, :READING, :READY, or :NONE when it can have no colours (WHY says why).")
-  (why nil :documentation "Why the file can have no colours, in words, while the status is :NONE.")
+  (why nil :documentation "Why the file can have no colours, in words, while the status is :NONE; or, while its
+SUM is NIL after a save, why the file saved could not be summed, NIL while it is being summed.")
   (size 0 :documentation "The file's size in octets when it was looked at.")
   (stamp nil :documentation "The file's stamp (PATH-STAMP) when it was looked at, or NIL.")
   (beside nil :documentation "True when a regular file of colours lay beside the file when it was looked at.")
@@ -39,9 +40,9 @@ once read, following its edits; readable from other threads.")
   (saved nil :documentation "The colours of the file as it was read or last saved (ROWPAINT-COLOURS), shown again
 once the buffer holds no change not saved, or NIL before they are read.")
   (edits '() :documentation "The changes of the buffer's text made before its colours were read, newest first,
-each as FOLLOW-EDITS tells one, followed once they are; :LOST when there were too many edits to keep, or the
-buffer had changes not saved when it was looked at, so that the colours read can be shown only for the text
-saved.")
+each as FOLLOW-EDITS tells one, followed once they are; :LOST when one could not be followed line by line or
+there were too many to keep, :UNREAD when the buffer was changed while its file was left to a command or had
+changes not saved when it was looked at; then the colours read can be shown only for the text saved.")
   (edit-count 0 :documentation "How many edits the changes kept in ROWPAINT-STATE-EDITS hold.")
   (laying nil :documentation "The colours shown (ROWPAINT-COLOURS-ROOTS) when laying what changed over the
 colours kept last began in the background (ROWPAINT-AT-TEXT-SAVED): not begun again for the same, so that work
@@ -95,6 +96,19 @@ called."
       (let ((lines (rowpaint-colours-journal colours pairs)))
         (if (functionp lines) (funcall lines give) (mapc give lines))))))
 
+(defun rowpaint-write-journal (buffer path size sum lines &key base)
+  "Add LINES, journal lines or a function giving them as they are written, to
+the journal of colours of the file at PATH, SIZE octets with the sum SUM, in
+the background as a job of BUFFER (KEEP-STATE-JOURNAL-LINES), each write
+followed by an @ line telling which file it is of (ROWPAINT-META-LINE), and
+BASE, when given, put before the lines until a write carrying them is kept;
+said when they could not be kept. Complexity: O(LINES) handed over."
+  (keep-state-journal-lines (rowpaint-journal-path sum) lines
+                            :buffer buffer
+                            :meta (lambda () (rowpaint-meta-line path size sum))
+                            :base base
+                            :on-failure (lambda (words) (message "The colours were not kept: ~a" words))))
+
 (defun rowpaint-at-text-saved (buffer state)
   "Once BUFFER, the buffer of STATE's file, holds no change not saved while
 the colours shown may differ from those kept for the file
@@ -132,9 +146,7 @@ once colours were changed."
                                        :whole t)
                         (setf (rowpaint-state-unsaved state) nil (rowpaint-state-painted state) nil)
                         (rowpaint-colours-changed-later)))
-               (if (<= (+ (rowpaint-runs-count marks) (rowpaint-runs-count marks t)
-                          (rowpaint-runs-count shown) (rowpaint-runs-count shown t))
-                       *rowpaint-now-most*)
+               (if (<= (+ (rowpaint-runs-total marks) (rowpaint-runs-total shown)) *rowpaint-now-most*)
                    (take (laid))
                    (progn
                      (setf (rowpaint-state-laying state) roots)
@@ -185,8 +197,7 @@ made readable against another text colour or ground than the theme's now
 \(ROWPAINT-STATE-THEME). Two lookups of a face. Complexity: O(1)."
   (let ((theme (rowpaint-state-theme state)))
     (and (consp theme) (eq (rowpaint-state-source state) :beside) (eq (rowpaint-state-status state) :ready)
-         (not (and (equal (car theme) (face-attribute :default :fg))
-                   (equal (cdr theme) (face-attribute :default :bg)))))))
+         (not (equal theme (rowpaint-theme-colours))))))
 
 (defun rowpaint-theme-put-in-force ()
   "Look again at the colours from the file beside a file, in every buffer,
@@ -256,8 +267,12 @@ the first time, else O(1)."
 kept."
   (setf (gethash (cons path size) *rowpaint-index*) t))
 
-(defun rowpaint-none (state words)
-  "Mark STATE as a file that can have no colours, WORDS saying why."
+(defun rowpaint-none (state words &key say)
+  "Mark STATE as a file that can have no colours, WORDS saying why: said when
+SAY is true or commands were waiting for its colours (ROWPAINT-STATE-ON-READY),
+which are dropped."
+  (when (or say (rowpaint-state-on-ready state))
+    (message "rowpaint: ~a" words))
   (setf (rowpaint-state-status state) :none (rowpaint-state-why state) words
         (rowpaint-state-on-ready state) '()))
 
@@ -301,8 +316,7 @@ colours are now in the journal of runs is deleted (ROWPAINT-READ-COLOURS)."
                                  bad (native-file-name path))))))
                 :failed (lambda (words)
                           (when (eq (rowpaint-state buffer) state)
-                            (rowpaint-none state words)
-                            (message "rowpaint: ~a" words))))))
+                            (rowpaint-none state words :say t))))))
 
 (defparameter *rowpaint-edits-most* 10000
   "The most edits of a buffer kept while its colours are still being read, to
@@ -310,19 +324,55 @@ be followed once they are, on the editor's thread: past them the colours read
 are shown only for the text saved. An edit is one place a change of the text
 changes; a change at many places, as indenting a region, is that many.")
 
+(defvar *rowpaint-set-aside* '()
+  "The buffers whose colours were set aside for changes of their text that
+could not be followed line by line, each (BUFFER . LOST), LOST true when
+colours painted since the file was saved went with them: said before the
+next frame (ROWPAINT-SAY-SET-ASIDE).")
+
+(defun rowpaint-set-aside (buffer lost &optional unread)
+  "Have it said before the next frame that the colours of BUFFER's file are
+not shown while its text differs from the file saved, as a change of its text
+could not be followed line by line, or, UNREAD true, as it was changed before
+they were read; LOST true when colours painted since it was saved went with
+them. Complexity: O(1)."
+  (push (list buffer lost unread) *rowpaint-set-aside*))
+
+(defun rowpaint-say-set-aside (editor)
+  "Say of each buffer ROWPAINT-SET-ASIDE named that its colours are not shown
+while its text differs from the file saved, so that they are seen again by
+undoing back to the text saved or reading the file again, and that saving it
+keeps none for the new text; unless it is as saved already, as after reading
+its file again: a function of *TICK-FUNCTIONS*, called with EDITOR
+before each frame; NIL, not called again before the next key. Complexity:
+O(buffers named)."
+  (declare (ignore editor))
+  (loop for (buffer lost unread) in (nreverse (shiftf *rowpaint-set-aside* '()))
+        do (let ((state (rowpaint-state buffer)))
+             (when (and (live-buffer-p buffer) (rowpaint-state-p state) (buffer-modified-p buffer))
+               (message "rowpaint: the colours of ~a are hidden while its text differs from the file saved, as ~
+                         ~:[the changes made to it could not be followed line by line~;it was changed before they ~
+                         were read~]~:[~;, and those painted since it was saved are lost~]: undo back to the text ~
+                         saved, or read the file again, to see them; saved as it is, it keeps none"
+                        (rowpaint-file-name state) unread lost))))
+  nil)
+
 (defun rowpaint-take-read (buffer state colours)
   "Take COLOURS, those read for STATE's file, BUFFER's, as the colours kept
 for it, and show them as the buffer's text stands: through the edits made
 while they were read (ROWPAINT-STATE-EDITS), or, when those were not kept,
-none until the buffer holds no change not saved. Complexity: that of
-ROWPAINT-FOLLOW-EDITS for each edit kept."
+none until the buffer holds no change not saved, and said
+\(ROWPAINT-SET-ASIDE). Complexity: that of ROWPAINT-FOLLOW-EDITS for each
+edit kept."
   (let ((edits (shiftf (rowpaint-state-edits state) '()))
         (shown (rowpaint-runs-snapshot colours)))
     (setf (rowpaint-state-edit-count state) 0)
     (setf (rowpaint-state-saved state) colours (rowpaint-state-painted state) nil)
     (when (buffer-modified-p buffer)
-      (if (eq edits :lost)
-          (setf shown (make-rowpaint-colours))
+      (if (member edits '(:lost :unread))
+          (progn (when (rowpaint-painted-p shown)
+                   (rowpaint-set-aside buffer nil (eq edits :unread)))
+                 (setf shown (make-rowpaint-colours)))
           (dolist (each (reverse edits))
             (rowpaint-follow-edits shown each)))
       (setf (rowpaint-state-unsaved state) t))
@@ -343,9 +393,14 @@ Complexity: O(1)."
 
 (defun rowpaint-note-edits (buffer edits)
   "Have the colours of BUFFER's file follow EDITS, a change of its text as
-FOLLOW-EDITS tells it, :ALL for the whole text swapped: those shown moved
-with it (ROWPAINT-FOLLOW-EDITS), or, before they are read, the change kept to
-follow then. While something is painted, the colours are then kept once the
+FOLLOW-EDITS tells it: those shown moved with it (ROWPAINT-FOLLOW-EDITS), or,
+before they are read, the change kept to follow then. :ALL, a change that
+cannot be followed line by line (the whole text swapped, a large splice, an
+edit beside raw octets, or one made while the lines are counted), sets the
+colours shown aside, with those painted since the file was saved, and has it
+said (ROWPAINT-SET-ASIDE): the colours kept for the file are shown again once
+the buffer is back to its text saved, and none is ever drawn on a line it was
+not painted on. While something is painted, the colours are then kept once the
 buffer is saved, whether or not the change moved them. Once the buffer holds
 no change not saved, ROWPAINT-AT-TEXT-SAVED. Called on the editor's thread
 for every change, so it costs what ROWPAINT-FOLLOW-EDITS does: nothing for a
@@ -361,20 +416,24 @@ painted after it on that line."
                      (count (if (eq edits :all) 0 (+ (rowpaint-state-edit-count state) (floor (length edits) 6)))))
                  (setf (rowpaint-state-edit-count state) count
                        (rowpaint-state-edits state)
-                       (if (or (eq kept :lost) (eq edits :all) (eq (rowpaint-state-status state) :idle)
-                               (> count *rowpaint-edits-most*))
-                           :lost
-                           (cons edits kept)))))
+                       (cond ((member kept '(:lost :unread)) kept)
+                             ((eq (rowpaint-state-status state) :idle) :unread)
+                             ((or (eq edits :all) (> count *rowpaint-edits-most*)) :lost)
+                             (t (cons edits kept))))))
               ((eq edits :all)
+               (when (or (rowpaint-painted-p colours) (rowpaint-state-painted state))
+                 (rowpaint-set-aside buffer (and (rowpaint-state-painted state) t)))
                (rowpaint-note-meanwhile state edits)
                ;; read again from the file: what was painted on the text before goes with it
                (setf (rowpaint-state-colours state) (make-rowpaint-colours) (rowpaint-state-unsaved state) t
                      (rowpaint-state-painted state) nil)
                (rowpaint-at-text-saved buffer state))
               (t
-               ;; a file saved after an edit that moved no colour is still a file of other text and sum
+               ;; a file saved after an edit that moved no colour is still a file of other text and sum, and one
+               ;; with colours being made in the background has them kept under it
                (when (or (rowpaint-follow-edits colours edits) (rowpaint-painted-p colours)
-                         (plusp (hash-table-count (rowpaint-state-pairs state))))
+                         (plusp (hash-table-count (rowpaint-state-pairs state)))
+                         (consp (rowpaint-state-meanwhile state)))
                  (setf (rowpaint-state-unsaved state) t))
                (when (rowpaint-state-painted state)
                  (rowpaint-follow-edits (rowpaint-state-painted state) edits))
@@ -387,9 +446,11 @@ just saved, in the background, when they differ from those kept for it
 before (ROWPAINT-STATE-UNSAVED): the file summed, then its journal written
 with every line and piece painted and the file's own pairs, as they stood
 when it was saved, or as they stand once it is summed when the buffer is
-still as saved. The colours kept under its sum before stay for that text. A
-function of *AFTER-SAVE-FUNCTIONS*. Complexity: O(1) on the editor's
-thread."
+still as saved. The colours kept under its sum before stay for that text.
+When the file cannot be summed, that is said, and the commands that keep
+colours say it until the buffer is saved or read again (ROWPAINT-STATE-WHY,
+ROWPAINT-READY-STATE). A function of *AFTER-SAVE-FUNCTIONS*. Complexity: O(1)
+on the editor's thread."
   (let ((state (rowpaint-state buffer)))
     (when (and (rowpaint-state-p state) (rowpaint-state-unsaved state) (rowpaint-state-colours state)
                (equal (rowpaint-state-path state) (let ((file (buffer-file buffer))) (and file (native file)))))
@@ -399,14 +460,17 @@ thread."
         ;; the text saved is the file's now: not looked at again as a text changed and changed back
         (setf (rowpaint-state-version state) (buffer-version buffer) (rowpaint-state-unsaved state) nil
               (rowpaint-state-painted state) nil (rowpaint-state-saved state) colours (rowpaint-state-sum state) nil
+              (rowpaint-state-why state) nil
               (rowpaint-state-stamp state) nil (rowpaint-state-size state) size
               (rowpaint-state-source state) :state)
         (file-sha256-later buffer path
                            (lambda (sum &optional words)
                              (when (and (live-buffer-p buffer) (eq (rowpaint-state buffer) state))
                                (if (null sum)
-                                   (message "rowpaint: the colours of ~a were not kept: ~a" (native-file-name path)
-                                            (or words "it could not be summed"))
+                                   (let ((why (format nil "the colours of ~a were not kept: ~a" (native-file-name path)
+                                                      (or words "it could not be summed"))))
+                                     (setf (rowpaint-state-why state) why)
+                                     (message "rowpaint: ~a" why))
                                    (progn
                                      ;; painted meanwhile with the text as saved: kept with it
                                      (unless (buffer-modified-p buffer)
@@ -417,13 +481,8 @@ thread."
                                      (setf (rowpaint-state-sum state) sum)
                                      (rowpaint-note-index path size)
                                      (when (or (rowpaint-painted-p colours) (plusp (hash-table-count pairs)))
-                                       (keep-state-journal-lines
-                                        (rowpaint-journal-path sum)
-                                        (rowpaint-whole-journal colours pairs)
-                                        :buffer buffer
-                                        :meta (lambda () (rowpaint-meta-line path size sum))
-                                        :on-failure (lambda (words)
-                                                      (message "The colours were not kept: ~a" words))))
+                                       (rowpaint-write-journal buffer path size sum
+                                                               (rowpaint-whole-journal colours pairs)))
                                      (rowpaint-colours-changed)))))
                            :as-read t)))))
 
@@ -462,7 +521,7 @@ colours lies beside it. Returns what rowpaint now knows of it
           (buffer-local buffer 'rowpaint) state)
     ;; the colours read are for the file as saved: a text already changed cannot be followed to them
     (when (buffer-modified-p buffer)
-      (setf (rowpaint-state-edits state) :lost))
+      (setf (rowpaint-state-edits state) :unread))
     (multiple-value-bind (shown why) (file-octets-shown-p buffer)
       (if (not shown)
           (rowpaint-none state (format nil "~@(~a~)" why))
@@ -507,10 +566,10 @@ now that the buffer's text version has moved on while it holds no change not
 saved: in the background, when the file on disk is as it was when it was
 looked at (its stamp the same), or was summed this session as it is now
 \(KNOWN-FILE-SHA256) and that sum is STATE's, its text was changed and changed
-back, and STATE stands, its colours shown again
-and the commands waiting for it run; otherwise the file is looked at afresh
-\(ROWPAINT-AGAIN), those commands waiting for it then. Nothing is painted
-meanwhile. Returns what rowpaint now knows of the file."
+back, and STATE stands, its colours shown again and the commands waiting for
+it run; otherwise the file is looked at afresh (ROWPAINT-AGAIN), those
+commands waiting for it then. Nothing is painted meanwhile. Returns what
+rowpaint now knows of the file."
   (let ((path (rowpaint-state-path state)) (sum (rowpaint-state-sum state)) (stamp (rowpaint-state-stamp state)))
     (setf (rowpaint-state-version state) (buffer-version buffer))
     (flet ((afresh ()
@@ -584,9 +643,10 @@ them, its ground never past the line's end. NIL when the line number of FROM
 is not yet known (the lines of a large file still being counted). One line
 number found for FROM, one lookup in COLOURS for each line
 \(ROWPAINT-COLOURS-AT, and ROWPAINT-RUNS-MEET-P when some text is painted),
-the octets from FROM to TO looked through once for line ends, and the octets
-of the columns of each piece of text in sight: O(log n + TO - FROM + lines x
-log runs + pieces x log n). Nothing is made for a line with no colours."
+the octets from FROM to TO looked through once for line ends (a line feed, or
+a carriage return alone, as the editor counts lines), and the octets of the
+columns of each piece of text in sight: O(log n + TO - FROM + lines x log
+runs + pieces x log n). Nothing is made for a line with no colours."
   (let* ((rope (buffer-text buffer))
          (at from)
          (line (buffer-known-line-number buffer from))
@@ -594,7 +654,7 @@ log runs + pieces x log n). Nothing is made for a line with no colours."
          (ranges '()))
     (when line
       (loop while (< at to)
-            do (let* ((newline (rope-find-octet rope 10 :start at :end to))
+            do (let* ((newline (rope-find-line-end rope :start at :end to))
                       (next (if newline (1+ newline) to))
                       (pair (rowpaint-colours-at colours line)))
                  (when pair

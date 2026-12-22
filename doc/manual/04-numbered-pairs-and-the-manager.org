@@ -26,25 +26,30 @@ lines, and only what is shown is painted. As standard the pairs are:
 | ~C-c P 9~ | #dadada | #540b0c | white on rust   |
 
 Pairs 1 to 5 have no ground: their text is drawn on the window's own ground, the
-theme's, bright, and made for a dark theme: each stands at least 3:1 from a dark
-ground, but green and orange read poorly on a white one, so with a light theme
-set pairs of your own. Painting a line that has no colours with one leaves it on
-the theme's ground; a line already painted with a ground keeps that ground
-(clear it first with ~C-c P c~ to get the theme's back). Each pair stands at
-least 3:1 apart in contrast. The command is =rowpaint-paint-preset=; from ~M-x~
-give it the digit as a count, as in ~C-u 3 M-x rowpaint-paint-preset~. A digit
-with no pair says so and paints nothing.
+theme's, bright, and made for a dark theme: each stands at least 3:1 from the
+ground of Tuatara's own dark theme, but purple falls short on a greyer dark
+ground, such as Nord's, and green and orange read poorly on a white one, so with
+such a theme set pairs of your own. Painting a line that has no colours with one
+leaves it on the theme's ground; a line already painted with a ground keeps that
+ground (clear it first with ~C-c P c~ to get the theme's back). Each pair stands
+at least 3:1 apart in contrast. The command is =rowpaint-paint-preset=; from
+~M-x~ give it the digit as a count, as in ~C-u 3 M-x rowpaint-paint-preset~. A
+digit with no pair says so and paints nothing.
 
 ** Pairs of your own
 
 The setting =*rowpaint-presets*= holds the pairs: a list of =(DIGIT TEXT
 GROUND)=, the digit from 1 to 9 and each colour written =#RRGGBB=, or =nil= to
-leave that colour as the line has it. In the init file:
+leave that colour as the line has it. Set it in the package's =:config= in
+your init file, after the package is loaded:
 
 #+begin_src lisp
-(setf *rowpaint-presets* '((1 "#ff0000" "#000000")
-                           (2 "#000000" "#ff0000")
-                           (3 "#ffffff" nil)))
+(load-package "rowpaint"
+              :source "https://github.com/Tuatara-Editor/tuatara-rowpaint"
+              :config
+              (setf *rowpaint-presets* '((1 "#ff0000" "#000000")
+                                         (2 "#000000" "#ff0000")
+                                         (3 "#ffffff" nil))))
 #+end_src
 
 A digit not in the list has no pair. A setting with a mistake in it (a colour
@@ -104,8 +109,8 @@ of pairs, are each worked out from the pairs as they were before, so swapping
 two pairs keeps their lines apart. Taking a pair away, with ~C-c d~, ~x~ or ~D~,
 paints those lines and text in the setting's pair instead.
 
-~C-c e~ with pairs marked writes a file of those pairs alone,
-offered as =pairs.rowpaint= in the place =*copy-out-directory*= says. It is
+~C-c e~ with pairs marked writes a file of those pairs alone, offered as
+=pairs.rowpaint= in the same place as a file of colours (chapter 3). It is
 refused, and says so, when two marked pairs have the same digit and different
 colours. ~C-c i~ on a file's line reads such a file: its pairs become that
 file's own, and the lines painted in a pair before are painted in its new

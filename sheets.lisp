@@ -42,27 +42,24 @@ thousand at a time.")
 (defparameter *rowpaint-xml-head* "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
   "What every XML part of a spreadsheet begins with.")
 
-(defstruct (rowpaint-sheet (:constructor make-rowpaint-sheet (kind rope delimiter colours header)) (:predicate nil))
-  "A workbook being written from a CSV's text: KIND, :XLSX or :ODS; ROPE, the
-text as the export was asked for; DELIMITER, the code of its separator;
-COLOURS, its colours then (ROWPAINT-RUNS-SNAPSHOT); HEADER, true when its
-first record is its header. AT, the octet the next record begins at, LINE,
-its line (from 0), and COLUMN, the character of that line it begins at, past
-0 after a record ended by a carriage return alone, which ends no line of the
-editor; HEADING, the header's cells, repeated atop each sheet; STYLES, each
-pair of a cell (FG . BG) to its number, in the order met; SHEETS, how many
-begun; ROWS, the rows of the sheet being written; RECORDS, the records
-written; COLUMNS-CUT, CELLS-CUT, COLOURS-CUT and RECORDS-CUT, the fields
-left out, the cells cut short, the cells written without their colours and
-the records cut at *ROWPAINT-RECORD-MOST*; FOLDS, when the buffer hid some
-of its lines as the export was asked for, what it hid (FOLDS-NOW), else NIL;
-HIDDEN, what is done with a record not shown, :MARK to write it marked
-hidden or :LEAVE to leave it out; HIDDEN-ROWS, the records not shown so
-marked or left out; HELD, the characters of the rows
-not yet handed on; SPANS, where the
-fields of a record are, used again for each (CSV-FIELD-SPANS); STARTS, where
-the lines of a record begin in its text, used again for each."
-  kind rope delimiter colours header (at 0) (line 0) (column 0) heading
+(defstruct (rowpaint-sheet (:constructor make-rowpaint-sheet (rope delimiter colours header)) (:predicate nil))
+  "A workbook being written from a CSV's text: ROPE, the text as the export was
+asked for; DELIMITER, the code of its separator; COLOURS, its colours then
+\(ROWPAINT-RUNS-SNAPSHOT); HEADER, true when its first record is its header. AT,
+the octet the next record begins at, and LINE, its line (from 0); HEADING, the
+header's cells, repeated atop each sheet; STYLES, each pair of a cell (FG . BG)
+to its number, in the order met; SHEETS, how many begun; ROWS, the rows of the
+sheet being written; RECORDS, the records written; COLUMNS-CUT, CELLS-CUT,
+COLOURS-CUT and RECORDS-CUT, the fields left out, the cells cut short, the cells
+written without their colours and the records cut at *ROWPAINT-RECORD-MOST*;
+FOLDS, when the buffer hid some of its lines as the export was asked for, what
+it hid (FOLDS-NOW), else NIL; HIDDEN, what is done with a record not shown,
+:MARK to write it marked hidden or :LEAVE to leave it out; HIDDEN-ROWS, the
+records not shown so marked or left out; HELD, the characters of the rows not
+yet handed on; SPANS, where the fields of a record are, used again for each
+\(CSV-FIELD-SPANS); STARTS, where the lines of a record begin in its text, used
+again for each."
+  rope delimiter colours header (at 0) (line 0) heading
   (styles (make-hash-table :test 'equal)) (sheets 0) (rows 0) (records 0) (columns-cut 0) (cells-cut 0)
   (colours-cut 0) (records-cut 0) folds hidden (hidden-rows 0) (held 0)
   (spans (make-array 64 :element-type 'fixnum :initial-element 0))
@@ -85,60 +82,47 @@ START END QUOTED PAIR RUNS), the field's value from START below END in TEXT
 \(a doubled quote inside one QUOTED standing for one), PAIR the cell's
 colours (FG . BG), RUNS the stretches (START END FG) of its value painted in
 a text colour; NIL after the last. A record goes on over line ends inside
-quotes (CSV-RECORD-END); one ended by a carriage return alone leaves the next
-on the same line of the editor, which ends its lines at line feeds alone.
-Complexity: O(the record + the runs of its lines)."
+quotes (CSV-RECORD-END), and its lines are counted as the editor counts them,
+a carriage return no line feed follows ending one too. Complexity: O(the
+record + the runs of its lines)."
   (let* ((rope (rowpaint-sheet-rope sheet)) (size (rope-octet-length rope)) (start (rowpaint-sheet-at sheet)))
     (when (< start size)
       (multiple-value-bind (end next) (csv-record-end rope start :delimiter (rowpaint-sheet-delimiter sheet))
-        (let ((text (coerce (rope-string rope :start start
-                                              :end (if (> (- end start) *rowpaint-record-most*)
-                                                       (progn (incf (rowpaint-sheet-records-cut sheet))
-                                                              (rowpaint-character-start
-                                                               rope (+ start *rowpaint-record-most*)))
-                                                       end))
-                            'simple-string))
-              (first (rowpaint-sheet-line sheet))
-              (column (rowpaint-sheet-column sheet))
-              (starts (rowpaint-sheet-starts sheet)))
+        (let* ((read-end (if (> (- end start) *rowpaint-record-most*)
+                             (progn (incf (rowpaint-sheet-records-cut sheet))
+                                    (rope-char-start rope (+ start *rowpaint-record-most*)))
+                             end))
+               (text (coerce (rope-string rope :start start :end read-end) 'simple-string))
+               (first (rowpaint-sheet-line sheet))
+               (starts (rowpaint-sheet-starts sheet)))
           (setf (fill-pointer starts) 0)
           (vector-push-extend 0 starts)
-          (loop for i from 0 below (length text)
-                when (char= #\Newline (char text i))
+          (loop with length = (length text)
+                for i from 0 below length
+                for c = (char text i)
+                when (or (char= c #\Newline)
+                         (and (char= c #\Return)
+                              (if (< (1+ i) length)
+                                  (char/= #\Newline (char text (1+ i)))
+                                  (or (= read-end (rope-octet-length rope)) (/= 10 (rope-octet rope read-end))))))
                   do (vector-push-extend (1+ i) starts))
           (let ((last (+ first (1- (length starts)))))
-            (if (and (< end next) (= 10 (rope-octet rope (1- next))))
-                (setf (rowpaint-sheet-line sheet) (1+ last) (rowpaint-sheet-column sheet) 0)
-                ;; a carriage return alone: the next record goes on on this line, past it
-                (setf (rowpaint-sheet-line sheet) last
-                      (rowpaint-sheet-column sheet) (+ (if (= first last) column 0)
-                                                       (- (length text) (aref starts (1- (length starts))))
-                                                       (- next end))))
-            (setf (rowpaint-sheet-at sheet) next)
-            (rowpaint-record-cells sheet text first last column)))))))
+            ;; the line end after it, of whatever kind, begins the next record's line
+            (setf (rowpaint-sheet-line sheet) (1+ last)
+                  (rowpaint-sheet-at sheet) next)
+            (rowpaint-record-cells sheet text first last)))))))
 
-(defun rowpaint-character-start (rope at)
-  "Where the character of ROPE that octet AT is in begins: AT, or as far back
-as the first octet of a UTF-8 character it is the rest of. Complexity: O(1)."
-  (loop for back from 0 to (min 3 at)
-        for octet = (rope-octet rope (- at back))
-        unless (= (logand octet #xC0) #x80)
-          return (let ((length (cond ((< octet #xC0) 1) ((< octet #xE0) 2) ((< octet #xF0) 3) ((< octet #xF8) 4)
-                                     (t 1))))
-                   (if (> length back) (- at back) at))
-        finally (return at)))
-
-(defun rowpaint-record-pieces (sheet text first last column)
-  "The text painted on lines FIRST to LAST, the record TEXT, which begins at
-COLUMN of line FIRST and whose lines begin at SHEET's STARTS, as stretches of
-TEXT (START END PAIR), in order. Complexity: O(log runs + the pieces met)."
+(defun rowpaint-record-pieces (sheet text first last)
+  "The text painted on lines FIRST to LAST, the record TEXT, whose lines begin
+at SHEET's STARTS, as stretches of TEXT (START END PAIR), in order.
+Complexity: O(log runs + the pieces met)."
   (let ((pieces '()) (starts (rowpaint-sheet-starts sheet)))
     (flet ((index (line at)
              ;; where in TEXT the character AT of LINE is, no further than its line's end
              (let* ((k (- line first))
                     (line-start (aref starts k))
                     (line-end (if (< (1+ k) (length starts)) (1- (aref starts (1+ k))) (length text))))
-               (min line-end (+ line-start (max 0 (if (zerop k) (- at column) at)))))))
+               (min line-end (+ line-start at)))))
       (map-rowpaint-runs (lambda (from to pair)
                            (multiple-value-bind (from-line from-column) (rowpaint-line-column from)
                              (multiple-value-bind (to-line to-column) (rowpaint-line-column to)
@@ -148,7 +132,7 @@ TEXT (START END PAIR), in order. Complexity: O(log runs + the pieces met)."
                                             (min (length text) (1+ (index to-line to-column))))))
                                  (when (< s e) (push (list s e pair) pieces))))))
                          (rowpaint-sheet-colours sheet)
-                         :from (rowpaint-position first column) :to (rowpaint-position last (rowpaint-line-end))
+                         :from (rowpaint-position first 0) :to (rowpaint-position last (rowpaint-line-end))
                          :text t))
     (nreverse pieces)))
 
@@ -162,15 +146,15 @@ them is painted. Complexity: O(log runs)."
                      (rowpaint-sheet-colours sheet) :from first :to last)
   nil)
 
-(defun rowpaint-record-cells (sheet text first last column)
-  "The cells of the record TEXT, lines FIRST to LAST of SHEET's text from
-COLUMN of FIRST, its lines beginning at SHEET's STARTS, as
-ROWPAINT-NEXT-RECORD gives them; fields past *ROWPAINT-SHEET-COLUMNS* counted
-and left out. Complexity: O(fields + painted stretches)."
+(defun rowpaint-record-cells (sheet text first last)
+  "The cells of the record TEXT, lines FIRST to LAST of SHEET's text, its
+lines beginning at SHEET's STARTS, as ROWPAINT-NEXT-RECORD gives them; fields
+past *ROWPAINT-SHEET-COLUMNS* counted and left out. Complexity: O(fields +
+painted stretches)."
   (let* ((delimiter (rowpaint-sheet-delimiter sheet))
          (count (csv-field-spans text 0 (length text) delimiter (rowpaint-sheet-spans sheet)))
          (line-pair (rowpaint-record-pair sheet first last))
-         (pieces (rowpaint-record-pieces sheet text first last column)))
+         (pieces (rowpaint-record-pieces sheet text first last)))
     (when (> (* 2 count) (length (rowpaint-sheet-spans sheet)))
       ;; more fields than any record before: room for them, and read again
       (setf (rowpaint-sheet-spans sheet) (make-array (* 4 count) :element-type 'fixnum :initial-element 0))
@@ -293,7 +277,7 @@ HIDDEN says. True when records are left for another sheet."
              (job-check-stop)
              (funcall put (get-output-stream-string out)))))
     (when (and (rowpaint-sheet-header sheet) (null (rowpaint-sheet-heading sheet)))
-      (setf (rowpaint-sheet-heading sheet) (or (rowpaint-next-record sheet) '())))
+      (setf (rowpaint-sheet-heading sheet) (rowpaint-next-record sheet)))
     (when (rowpaint-sheet-heading sheet)
       (row (rowpaint-sheet-heading sheet)))
     (loop while (rowpaint-sheet-rows-left sheet)
@@ -498,7 +482,7 @@ naming them."
 
 (defun rowpaint-ods-text (out text from to)
   "Write TEXT from FROM below TO as OpenDocument text: spaces after the first
-of a run, and one at its start, as text:s, tabs and line ends as their
+of a run, and one at its start or end, as text:s, which a reader keeps, tabs and line ends as their
 elements, a carriage return before a line feed left out and one alone a line
 end; the rest through XML-ESCAPE, a stretch at a time, so that a character
 XML cannot hold is U+FFFD. Complexity: O(TO - FROM)."
@@ -510,7 +494,9 @@ XML cannot hold is U+FFFD. Complexity: O(TO - FROM)."
                  (flush i)
                  (setf begin (1+ i))
                  (case c
-                   (#\Space (write-string (if (or (= i from) (char= #\Space (char text (1- i)))) "<text:s/>" " ") out))
+                   (#\Space (write-string (if (or (= i from) (= i (1- to)) (char= #\Space (char text (1- i))))
+                                   "<text:s/>"
+                                   " ") out))
                    (#\Tab (write-string "<text:tab/>" out))
                    (#\Newline (write-string "<text:line-break/>" out))
                    (#\Return (unless (and (< (1+ i) (length text)) (char= #\Newline (char text (1+ i))))
@@ -642,8 +628,8 @@ them, and its manifest."
 
 (defun rowpaint-export-sheet-in (buffer kind)
   "Write BUFFER's CSV with its colours as a spreadsheet of KIND, :XLSX or
-:ODS, into a file asked for in the minibuffer (beside the file at first, as
-*COPY-OUT-DIRECTORY* says), in the background, never over a file nor in a
+:ODS, into a file asked for in the minibuffer (beside the file at first, else
+where *COPY-OUT-DIRECTORY* says), in the background, never over a file nor in a
 directory set as evidence (COPY-OUT-LATER). The text and the colours are
 taken as they are when it is given. When the buffer hides some of its lines
 \(FOLDS-NOW: search filters, folds), it is asked first whether the records
@@ -654,7 +640,7 @@ in part counts as shown."
       (rowpaint-when-ready
        buffer
        (lambda (state)
-         (let* ((sheet (make-rowpaint-sheet kind (buffer-text buffer) (csv-delimiter buffer)
+         (let* ((sheet (make-rowpaint-sheet (buffer-text buffer) (csv-delimiter buffer)
                                             (rowpaint-runs-snapshot (rowpaint-state-colours state))
                                             (list-header-p buffer)))
                 (type (if (eq kind :xlsx) "xlsx" "ods"))
@@ -667,29 +653,22 @@ in part counts as shown."
                                           "y writes them, marked hidden in the sheet; n leaves them out.")
                        :mark
                        :leave)))
-           (copy-out-directory-later
-            (rowpaint-state-path state)
-            (lambda (directory)
-              (let ((path (read-native-path "Write the spreadsheet into: "
-                                            :kind :any :writing t
-                                            :initial (path-join directory
-                                                                (format nil "~a.~a"
-                                                                        (native-file-stem (rowpaint-state-path state))
-                                                                        type)))))
-                (if (null path)
-                    (message "No file named: nothing written")
-                    (copy-out-later buffer path
-                                    (lambda (put)
-                                      (zip-write (if (eq kind :xlsx)
-                                                     (rowpaint-xlsx-entries sheet)
-                                                     (rowpaint-ods-entries sheet))
-                                                 put))
-                                    :pieces t :type type
-                                    :then (lambda (words)
-                                            (message "Spreadsheet: ~a~@[: ~a~]" words
-                                                     (and (plusp (rowpaint-sheet-sheets sheet))
-                                                          (rowpaint-sheet-words sheet))))))))
-            :buffer buffer))))))
+           (rowpaint-ask-where-to-write
+            buffer (rowpaint-state-path state) "Write the spreadsheet into: "
+            (format nil "~a.~a" (native-file-stem (rowpaint-state-path state)) type)
+            (format nil "The records of ~a as a spreadsheet, every field as text, in their colours."
+                    (rowpaint-file-name state))
+            (lambda (path)
+              (copy-out-later buffer path
+                              (lambda (put)
+                                (zip-write
+                                 (if (eq kind :xlsx) (rowpaint-xlsx-entries sheet) (rowpaint-ods-entries sheet))
+                                 put))
+                              :pieces t :type type
+                              :then (lambda (words)
+                                      (message "Spreadsheet: ~a~@[: ~a~]" words
+                                               (and (plusp (rowpaint-sheet-sheets sheet))
+                                                    (rowpaint-sheet-words sheet))))))))))))
 
 (defun rowpaint-export-sheet-from (kind)
   "Write a spreadsheet of KIND of the file at hand (ROWPAINT-EXPORT-SHEET-IN),
@@ -703,8 +682,9 @@ is not open (ROWPAINT-MANAGER-IN-FILE)."
   "Write this CSV or TSV file as an Excel workbook (.xlsx), its colours in its
 cells: a painted line's pair on every cell of its row, painted text's ground
 on its cell and its text colour on its own characters. Every field is
-written as text, as the editor reads it. Past 1,048,576 rows the rows go on
-in another sheet, the header at the top of each. The file is asked for in the
+written as text, exactly as written in the file, spaces about it kept, as
+the editor reads it. Past 1,048,576 rows the rows go on in another sheet,
+the header at the top of each. The file is asked for in the
 minibuffer, beside the file at first, and written in the background, a piece
 at a time, never over a file nor in a directory set as evidence. In the
 rowpaint manager, of the file the current line is in, opened first."

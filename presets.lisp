@@ -17,9 +17,9 @@ each written #RRGGBB, or NIL to leave that colour as the line has it. A digit
 not in the list has no pair. A file's own pair for a digit (\\[rowpaint-manager])
 is used in place of this one. As standard: bright red, green, orange, blue
 and purple text on the window's own ground, made for a dark theme, each at
-least 3:1 from a dark ground (green and orange read poorly on a white one);
-then, from the Ao theme, white on blue, white on violet, black on amber, and
-white on rust."
+least 3:1 from the ground of Tuatara's own dark theme (purple falls short on
+a greyer dark ground, green and orange on a white one); then, from the Ao
+theme, white on blue, white on violet, black on amber, and white on rust."
   :values "a list of (DIGIT TEXT GROUND), DIGIT 1 to 9, TEXT and GROUND #RRGGBB or NIL")
 
 (defun rowpaint-digit-p (object)
@@ -32,11 +32,11 @@ digit to (FG . BG), each #rrggbb or NIL; and a list of words saying what is
 wrong with it, a second value, NIL when nothing is. A value with anything
 wrong is used for no pair at all."
   (let ((table (make-hash-table)) (faults '()))
-    (if (not (listp value))
+    (if (not (and (listp value) (ignore-errors (list-length value))))
         (push "it is not a list" faults)
         (dolist (entry value)
           (let ((fault
-                  (cond ((not (and (consp entry) (= 3 (length entry))))
+                  (cond ((not (and (consp entry) (eql 3 (ignore-errors (list-length entry)))))
                          (format nil "~s is not (DIGIT TEXT GROUND)" entry))
                         ((not (rowpaint-digit-p (first entry)))
                          (format nil "~s: ~s is not a digit from 1 to 9" entry (first entry)))
