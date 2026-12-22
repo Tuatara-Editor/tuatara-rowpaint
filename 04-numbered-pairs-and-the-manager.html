@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.66 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -46,21 +46,26 @@ lines, and only what is shown is painted. As standard the pairs are:</p>
 <tr><td><kbd>C-c P 9</kbd></td><td>#dadada</td><td>#540b0c</td><td>white on rust</td></tr>
 </tbody></table></div>
 <p>Pairs 1 to 5 have no ground: their text is drawn on the window's own ground, the
-theme's, bright, and made for a dark theme: each stands at least 3:1 from a dark
-ground, but green and orange read poorly on a white one, so with a light theme
-set pairs of your own. Painting a line that has no colours with one leaves it on
-the theme's ground; a line already painted with a ground keeps that ground
-(clear it first with <kbd>C-c P c</kbd> to get the theme's back). Each pair stands at
-least 3:1 apart in contrast. The command is <code>rowpaint-paint-preset</code>; from <kbd>M-x</kbd>
-give it the digit as a count, as in <kbd>C-u 3 M-x rowpaint-paint-preset</kbd>. A digit
-with no pair says so and paints nothing.</p>
+theme's, bright, and made for a dark theme: each stands at least 3:1 from the
+ground of Tuatara's own dark theme, but purple falls short on a greyer dark
+ground, such as Nord's, and green and orange read poorly on a white one, so with
+such a theme set pairs of your own. Painting a line that has no colours with one
+leaves it on the theme's ground; a line already painted with a ground keeps that
+ground (clear it first with <kbd>C-c P c</kbd> to get the theme's back). Each pair stands
+at least 3:1 apart in contrast. The command is <code>rowpaint-paint-preset</code>; from
+<kbd>M-x</kbd> give it the digit as a count, as in <kbd>C-u 3 M-x rowpaint-paint-preset</kbd>. A
+digit with no pair says so and paints nothing.</p>
 <h2 id="pairs-of-your-own"><span class="num">4.2</span> Pairs of your own</h2>
 <p>The setting <code>*rowpaint-presets*</code> holds the pairs: a list of <code>(DIGIT TEXT
 GROUND)</code>, the digit from 1 to 9 and each colour written <code>#RRGGBB</code>, or <code>nil</code> to
-leave that colour as the line has it. In the init file:</p>
-<pre class="ex"><code class="language-lisp">(setf *rowpaint-presets* '((1 &quot;#ff0000&quot; &quot;#000000&quot;)
-                           (2 &quot;#000000&quot; &quot;#ff0000&quot;)
-                           (3 &quot;#ffffff&quot; nil)))
+leave that colour as the line has it. Set it in the package's <code>:config</code> in
+your init file, after the package is loaded:</p>
+<pre class="ex"><code class="language-lisp">(load-package &quot;rowpaint&quot;
+              :source &quot;https://github.com/Tuatara-Editor/tuatara-rowpaint&quot;
+              :config
+              (setf *rowpaint-presets* '((1 &quot;#ff0000&quot; &quot;#000000&quot;)
+                                         (2 &quot;#000000&quot; &quot;#ff0000&quot;)
+                                         (3 &quot;#ffffff&quot; nil))))
 </code></pre>
 <p>A digit not in the list has no pair. A setting with a mistake in it (a colour
 not written <code>#RRGGBB</code>, a digit outside 1 to 9 or given twice, a pair with no
@@ -115,8 +120,8 @@ colours by hand changes too. Pairs changed together, marked or read from a file
 of pairs, are each worked out from the pairs as they were before, so swapping
 two pairs keeps their lines apart. Taking a pair away, with <kbd>C-c d</kbd>, <kbd>x</kbd> or <kbd>D</kbd>,
 paints those lines and text in the setting's pair instead.</p>
-<p><kbd>C-c e</kbd> with pairs marked writes a file of those pairs alone,
-offered as <code>pairs.rowpaint</code> in the place <code>*copy-out-directory*</code> says. It is
+<p><kbd>C-c e</kbd> with pairs marked writes a file of those pairs alone, offered as
+<code>pairs.rowpaint</code> in the same place as a file of colours (chapter 3). It is
 refused, and says so, when two marked pairs have the same digit and different
 colours. <kbd>C-c i</kbd> on a file's line reads such a file: its pairs become that
 file's own, and the lines painted in a pair before are painted in its new

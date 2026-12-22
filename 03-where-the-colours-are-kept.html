@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.66 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -33,10 +33,9 @@ at once lose nothing of each other's. A file that grows long is written again
 shorter now and then, with one line for each pair of colours, however many
 lines and pieces of text it paints: half a million lines painted alike are one
 short line.</p>
-<p>Colours kept by an earlier version are in a file named by the sum alone. The
-first time such a file is needed its colours are read, written into the new
-kind of file in the background, and the old file is deleted. Nothing is lost,
-and the old file is not read again.</p>
+<p>A file of colours named by the sum alone, the kind kept before the <code>.2</code>, is
+still read: its colours are written into a <code>.2</code> file in the background and the
+old file deleted, nothing lost.</p>
 <p>Painting writes there and nowhere else. While a buffer has changes not saved
 nothing is written; when you save it, its colours are written under the sum of
 the file as saved, and the file kept under the old sum is left as it is.</p>
@@ -58,7 +57,10 @@ and <kbd>rowpaint-import</kbd> (<kbd>C-c i</kbd> in the manager) gives its pairs
 <p>Nor can such a file hide a line. A pair of colours from it whose text and ground
 stand less than 3:1 apart, such as dark grey on dark grey, keeps its ground, and
 its text is drawn in your theme's text or ground colour, whichever reads better
-on it, as the terminal draws a program's unreadable text. When you change theme,
+on it, as the terminal draws a program's unreadable text. Painted text that
+leaves a colour out is drawn in that of its line, so it is judged on each
+painted line under it too; where it is under 3:1 there it is given the colours
+it left out, your theme's ground when it had none. When you change theme,
 the colours of the file beside the file are read again and judged against the
 new one, until you paint. The echo area says where the colours came from, how
 many lines they paint and how many pairs were made readable; <kbd>C-c P l</kbd> and the
@@ -73,12 +75,12 @@ shown exactly as written.</p>
 <p><code>rowpaint-export</code> (<kbd>C-c e</kbd> in the manager, or <kbd>M-x</kbd>) writes the colours into a
 file of their own. It asks where in the minibuffer each time, and offers the
 file's own directory first, as <code>NAME.rowpaint</code> beside the file, where it is read
-as the file's colours when the state directory has none. Where
-<code>*copy-out-directory*</code> names another place (<code>:downloads</code> or a directory), that
-is offered instead. For a file in an evidence directory
-(<code>*evidence-directories*</code>) it offers your download directory, or what
-<code>*copy-out-evidence-directory*</code> says. A name already taken gets <code>(2)</code> and so on,
-and nothing is written over, with one exception: when the name is
+as the file's colours when the state directory has none. Where nothing may be
+written beside the file, or it is in an evidence directory
+(<code>*evidence-directories*</code>), it offers the place <code>*copy-out-directory*</code> names
+instead: your home directory as standard, <code>:downloads</code> for your download
+directory, or a directory of your own. A name already taken gets <code>(2)</code> and so
+on, and nothing is written over, with one exception: when the name is
 <code>NAME.rowpaint</code> beside the file and one is there, it asks <code>Replace NAME.rowpaint
 beside the file?</code>. <kbd>y</kbd> writes it over whole, the old or the new and never half;
 <kbd>n</kbd> writes nothing. To share updated colours, export again beside the file and
@@ -102,8 +104,9 @@ file's buffer use <kbd>M-x rowpaint-export-xlsx</kbd> for an Excel workbook or
 <kbd>M-x rowpaint-export-ods</kbd> for an OpenDocument spreadsheet. In the manager, on
 the file's line, <kbd>C-c E</kbd> opens the menu <code>Spreadsheet</code>: <kbd>x</kbd> for <code>.xlsx</code>, <kbd>o</kbd> for
 <code>.ods</code>. A file that is not open is opened first.</p>
-<p>Every field is written as text, as the editor reads it. A painted line's pair is
-on every cell of its row; a record over several lines takes the pair of the
+<p>Every field is written as text, exactly as written in the file, spaces at its
+ends kept, as the CSV mode reads it. A painted line's pair
+is on every cell of its row; a record over several lines takes the pair of the
 first of them that is painted. Of painted text, the ground is on its whole cell
 and the text colour on its own characters. Past 1,048,576 rows the rows go on in
 another sheet, with the header at the top of each. Fields past column 16,384 are
@@ -120,16 +123,17 @@ character, is written in <code>.xlsx</code> as <code>_xHHHH_</code>, which Excel
 character, and in <code>.ods</code> as the replacement character U+FFFD. A carriage
 return inside a quoted field is a line end in both, and one just before a
 line feed is no part of it. A carriage return alone outside quotes ends a
-record, as it does in the CSV mode, but not the editor's line: the record
-after it takes the colours of that same line.</p>
+record, as it does in the CSV mode, and a line, as it does in the editor: the
+record after it takes the colours of the next line.</p>
 <p>When the buffer hides some of its records, by a search filter such as
 <kbd>C-x / H</kbd> or by a fold, it first asks <code>Export the hidden rows?</code>. With <kbd>y</kbd> they
 are written and marked hidden, so that LibreOffice and Excel open the sheet
 with those rows hidden; with <kbd>n</kbd> they are left out as if they were not there.
 A record over several lines that the buffer shows any line of counts as
 shown. The message says how many hidden records were marked or left out.</p>
-<p>It asks where in the minibuffer, offering the file's own directory first, as
-<code>*copy-out-directory*</code> says, and writes in the background, a piece at a time.
+<p>It asks where in the minibuffer, offering the file's own directory first, or
+the place <code>*copy-out-directory*</code> names where nothing may be written there, and
+writes in the background, a piece at a time.
 It never writes over a file, and never in a directory set as evidence. A file
 on another machine is written there.</p>
 <h2 id="the-files-format"><span class="num">3.5</span> The file's format</h2>
@@ -149,7 +153,10 @@ a list of runs and spans joined by commas:</p>
 <li>A run is a line, <code>300</code>, or lines, <code>1-100</code>, painted whole.</li>
 <li>A span is text, from a line and column to a line and column, <code>12:4-12:10</code>:
   its first character and its last, both painted. A span that crosses lines,
-  <code>300:3-301:4</code>, paints the text alone and never the ground past a line end.</li>
+  <code>300:3-301:4</code>, paints the text alone and never the ground past a line end.
+  The column 2,147,483,648 stands for the end of its line: <code>10:3-12:2147483648</code>
+  paints from column 3 of line 10 to the end of line 12, as painted text over
+  several lines is written once part of it is cleared.</li>
 </ul>
 <p>Lines and columns are counted from 1, the first line and the first character,
 whatever Tuatara is set to show. A column counts characters: a tab is one,
@@ -159,11 +166,10 @@ line <kbd>=</kbd> and a digit from 1 to 9, then a text colour and a ground, give
 file a numbered pair of its own (chapter 4); <kbd>=</kbd> and the digit alone takes it
 away.</p>
 <p>A file of colours with the heading <code># tuatara-rowpaint 1</code>, one line for each
-painted line, is read as well. A line that
-names a line past 100,000,000,000, a line or column of a span past
-2,147,483,647, or runs out of order, makes no sense, and is passed over and
-counted. Text past line or column 2,147,483,647 of your own file cannot be
-painted.</p>
+painted line, is read as well. A line that names a line past 100,000,000,000,
+a line or column of a span past 2,147,483,648, or runs out of order, makes no
+sense, and is passed over and counted. Text on a line past 2,147,483,648, or
+past column 2,147,483,647 of a line, of your own file cannot be painted.</p>
 <div class="node end"><span>Previous: <a href="02-painting-lines.html">Painting lines</a></span><span>Next: <a href="04-numbered-pairs-and-the-manager.html">Numbered pairs and the manager</a></span><span>Up: <a href="index.html">Contents</a></span></div>
 </article>
 </main>
