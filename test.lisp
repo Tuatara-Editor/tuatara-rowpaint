@@ -4687,6 +4687,34 @@ it."
 (defparameter *rowpaint-test-root* (make-pathname :name nil :type nil :defaults *load-truename*)
   "The package's directory, where its source and README are.")
 
+(define-test (rowpaint forget-rowpaint-forgets-every-file)
+  ;; the journals of every file go, of both kinds, the files named beside the question; what else is in the
+  ;; directory stays
+  (with-fresh-state
+    (let ((had rowpaint::*rowpaint-directory*) (asked nil) (sums (list (make-string 64 :initial-element #\a)
+                                                                       (make-string 64 :initial-element #\b))))
+      (setf rowpaint::*rowpaint-directory* nil)
+      (unwind-protect
+           (let ((journals (list (rowpaint::rowpaint-journal-path (first sums))
+                                 (rowpaint::rowpaint-old-journal-path (first sums))
+                                 (rowpaint::rowpaint-journal-path (second sums))))
+                 (other (tuatara:path-join (rowpaint::rowpaint-directory) "notes.txt")))
+             (dolist (path journals)
+               (tuatara:state-journal-append path (list (rowpaint::rowpaint-meta-line "/cases/log.csv" 10 "sum"))))
+             (put-file other "mine")
+           (sb-int:encapsulate 'tuatara:yes-or-no-p* 'answered
+                               (lambda (function prompt &key details &allow-other-keys)
+                                 (declare (ignore function prompt))
+                                 (setf asked details)
+                                 t))
+             (auto-save-session (list (format nil "M-x ~a RET" (typed-keys "forget-rowpaint"))
+                                      (list :until (lambda () (notany #'probe-file journals)) 20)))
+             (true (search "log.csv" asked) "~a" asked)
+             (true (notany #'probe-file journals))
+             (true (probe-file other)))
+        (sb-int:unencapsulate 'tuatara:yes-or-no-p* 'answered)
+        (setf rowpaint::*rowpaint-directory* had)))))
+
 (define-test (rowpaint rowpaint-readme-names-the-needed-tuatara)
   :description "The README names the Tuatara version that the Needs line of the source header names."
   (let* ((source (alexandria:read-file-into-string (merge-pathnames "rowpaint.lisp" *rowpaint-test-root*)))

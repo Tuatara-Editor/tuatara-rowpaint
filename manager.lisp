@@ -834,3 +834,32 @@ else."
                                     (forget-state-journal (rowpaint-journal-path (rowpaint-file-set-sum set)) manager
                                                           #'forgotten)
                                     (forgotten nil))))))))
+
+(defun rowpaint-journals-to-forget ()
+  "The files whose colours are kept, as FORGET-KEPT-FILES takes them: a list
+for each, its name, then its journal of the first kind and its journal of runs,
+the first kind first, as a reading would carry its colours over again with the
+journal of runs gone. Reads the journals changed since they were last read, so
+it is called in the background."
+  (loop for set in (rowpaint-file-sets)
+        for sum = (rowpaint-file-set-sum set)
+        collect (list (if (plusp (length (rowpaint-file-set-path set)))
+                          (abbreviated-path (rowpaint-file-set-path set))
+                          sum)
+                      (rowpaint-old-journal-path sum) (rowpaint-journal-path sum))))
+
+(define-command forget-rowpaint (:cursors :once)
+  "Forget the colours of every file, after asking, the files named beside the
+question: their journals in the state directory are deleted, and no file is
+touched, nor any file of colours copied out. \\[rowpaint-manager-forget] in the
+manager forgets those of one file, and \\[rowpaint-manager-export] copies them
+out first."
+  (forget-kept-files "the colours of every file"
+                     :journals 'rowpaint-journals-to-forget
+                     :after (lambda ()
+                              (dolist (buffer (buffer-list))
+                                (when (rowpaint-state-p (rowpaint-state buffer))
+                                  (rowpaint-again buffer))
+                                (when (typep (buffer-major-mode buffer) 'rowpaint-manager-mode)
+                                  (rowpaint-manager-render buffer :keep)
+                                  (rowpaint-manager-start buffer))))))

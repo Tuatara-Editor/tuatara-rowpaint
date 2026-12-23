@@ -21,7 +21,7 @@ format of a file of colours.
 
 ## What it needs
 
-- Tuatara 0.90.73 or later.
+- Tuatara 0.90.74 or later.
 - Nothing else.
 
 ## Installing it, step by step

@@ -131,6 +131,10 @@ with =not there now= beside its heading. Its colours stay kept. ~C-c e~ on
 a line writes out the colours of the file that line is in, the file at hand's
 own pairs included.
 
+~M-x forget-rowpaint~ forgets the colours of every file at once. It names the
+files and asks first. The files themselves, and colours you copied out, are not
+touched.
+
 A file with no painted lines, no painted text and no pairs of its own is not
 listed, even when the state directory still holds its journal.
 
