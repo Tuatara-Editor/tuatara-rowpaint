@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.73 and later</small>
+<small>for Tuatara 0.90.74 and later</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>rowpaint Manual</h1>
-<p class="lead">for Tuatara 0.90.73 and later, every chapter on one page</p>
+<p class="lead">for Tuatara 0.90.74 and later, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-what-rowpaint-is">
 <h1 id="01-what-rowpaint-is--what-rowpaint-is">What rowpaint is</h1>
@@ -459,6 +459,9 @@ colours.</p>
 with <code>not there now</code> beside its heading. Its colours stay kept. <kbd>C-c e</kbd> on
 a line writes out the colours of the file that line is in, the file at hand's
 own pairs included.</p>
+<p><kbd>M-x forget-rowpaint</kbd> forgets the colours of every file at once. It names the
+files and asks first. The files themselves, and colours you copied out, are not
+touched.</p>
 <p>A file with no painted lines, no painted text and no pairs of its own is not
 listed, even when the state directory still holds its journal.</p>
 <p>The manager stays current while it is open: painting, clearing, reading
@@ -487,6 +490,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
+<tr><td>none</td><td><kbd>M-x forget-rowpaint</kbd></td><td><code>forget-rowpaint</code></td><td>Forget the colours of every file, after asking, the files named beside the question: their journals in the state directory are deleted, and no file is touched, nor any file of colours copied out.</td></tr>
 <tr><td>none</td><td><kbd>C-c P c</kbd></td><td><code>rowpaint-clear</code></td><td>Take away the colours of each cursor's selection, or of the line point is on: of whole lines and the text painted on them, or of selected text alone, the painted text cut where the selection ends; of a rectangle, each of its rows.</td></tr>
 <tr><td>none</td><td><kbd>C-c P C</kbd></td><td><code>rowpaint-clear-all</code></td><td>Take away the colours of every line of this file and of all its painted text, after asking.</td></tr>
 <tr><td>none</td><td><kbd>M-x rowpaint-export</kbd></td><td><code>rowpaint-export</code></td><td>Write the colours of this file's lines into a file of their own, asked for in the minibuffer (beside the file at first, else where <code>*copy-out-directory*</code> says): a plain text file holding the file's SHA-256 sum, a line for each of its own pairs of colours (M-x rowpaint-manager) and a line for each pair its lines are painted in, naming the runs of lines painted in it, read back by M-x rowpaint-import; put beside the file as NAME.rowpaint, it is read as the file's colours when none are kept.</td></tr>

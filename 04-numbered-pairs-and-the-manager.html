@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>rowpaint Manual</strong>
-<small>for Tuatara 0.90.73 and later</small>
+<small>for Tuatara 0.90.74 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -142,6 +142,9 @@ colours.</p>
 with <code>not there now</code> beside its heading. Its colours stay kept. <kbd>C-c e</kbd> on
 a line writes out the colours of the file that line is in, the file at hand's
 own pairs included.</p>
+<p><kbd>M-x forget-rowpaint</kbd> forgets the colours of every file at once. It names the
+files and asks first. The files themselves, and colours you copied out, are not
+touched.</p>
 <p>A file with no painted lines, no painted text and no pairs of its own is not
 listed, even when the state directory still holds its journal.</p>
 <p>The manager stays current while it is open: painting, clearing, reading
