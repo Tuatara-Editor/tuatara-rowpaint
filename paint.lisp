@@ -119,12 +119,15 @@ shown, which followed each edit (ROWPAINT-TAKE-MARKED), and kept as the
 file's (ROWPAINT-KEEP) once its sum is known: at once while those and the
 colours shown are no more than *ROWPAINT-NOW-MOST* runs, else in turn in the
 background (ROWPAINT-IN-TURN), taken once it is done if nothing changed
-meanwhile. The manager is drawn again after the frame
-\(ROWPAINT-COLOURS-CHANGED-LATER). A change undone is told before the buffer
-knows it is as saved. Complexity: O(1), or up to O(*ROWPAINT-NOW-MOST*)
-once colours were changed."
+meanwhile. Nothing is done while a change of the colours is made in the
+background: it is looked at again once that has ended. The manager is drawn
+again after the frame (ROWPAINT-COLOURS-CHANGED-LATER). A change undone may be
+told before the buffer knows it is as saved. Complexity: O(1), or up to
+O(*ROWPAINT-NOW-MOST*) once colours were changed."
   (when (and (rowpaint-state-p state) (rowpaint-state-unsaved state) (rowpaint-state-saved state)
-             (not (buffer-modified-p buffer)))
+             (not (buffer-modified-p buffer))
+             ;; a change made in the background now is still to be shown
+             (not (consp (rowpaint-state-meanwhile state))))
     (cond ((not (rowpaint-state-painted state))
            (setf (rowpaint-state-colours state) (rowpaint-runs-snapshot (rowpaint-state-saved state))
                  (rowpaint-state-unsaved state) nil))

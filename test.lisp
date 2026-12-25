@@ -1858,6 +1858,8 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
           (rowpaint-test-change buffer state '((6 "#123456" nil))))
         (true (rowpaint::rowpaint-state-busy state) "made in the background")
         (tuatara.buffer:buffer-undo buffer)
+        ;; the window drawn at the text saved, before the change is made
+        (rowpaint::rowpaint-current-state buffer)
         (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state))))
         (is equal '("#123456") (rowpaint-test-at state 4) "line 7 then is line 5 now")
         (false (rowpaint-test-at state 6))
@@ -2067,7 +2069,6 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
         (rowpaint-test-paint buffer state '((2 "#ffffff" "#000000")))
         (tuatara.buffer:buffer-insert buffer 0 "x")
         (rowpaint-test-change buffer state '((5 "#123456" nil)))
-        (tuatara.buffer:buffer-undo buffer)
         (sb-int:encapsulate 'rowpaint::rowpaint-take-marked 'fail
                             (lambda (function &rest arguments)
                               (declare (ignore function arguments))
@@ -2076,6 +2077,7 @@ of its colours, are kept; BODY runs in the editor, MANAGER still open, no comman
         (unwind-protect
              (let ((rowpaint::*rowpaint-now-most* -1))
                (with-messages-said (messages)
+                 (tuatara.buffer:buffer-undo buffer)
                  (dotimes (n 3)
                    (rowpaint::rowpaint-current-state buffer)
                    (rowpaint-test-settle (lambda () (not (rowpaint::rowpaint-state-busy state)))))
