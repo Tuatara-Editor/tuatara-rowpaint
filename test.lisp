@@ -4711,7 +4711,7 @@ it."
                                  t))
              (auto-save-session (list (format nil "M-x ~a RET" (typed-keys "forget-rowpaint"))
                                       (list :until (lambda () (notany #'probe-file journals)) 20)))
-             (true (search "log.csv" asked) "~a" asked)
+             (true (search "log.csv" (princ-to-string asked)) "~a" asked)
              (true (notany #'probe-file journals))
              (true (probe-file other)))
         (sb-int:unencapsulate 'tuatara:yes-or-no-p* 'answered)
